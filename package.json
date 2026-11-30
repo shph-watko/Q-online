@@ -9,7 +9,8 @@
     "deploy": "wrangler deploy",
     "check": "node --check worker.js",
     "db:migrate:local": "wrangler d1 migrations apply fortune_queue --local",
-    "db:migrate:remote": "wrangler d1 migrations apply fortune_queue --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply fortune_queue --remote",
+    "admin:hash": "node scripts/hash-admin-password.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
