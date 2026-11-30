@@ -1,0 +1,252 @@
+const j=(d,s=200,h={})=>new Response(JSON.stringify(d),{status:s,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...h}});
+const t=(d,s=200,h={})=>new Response(d,{status:s,headers:{"content-type":"text/plain; charset=utf-8",...h}});
+const id=p=>p+"_"+crypto.randomUUID().replaceAll("-","");
+const now=()=>new Date().toISOString();
+const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/g,"");
+const sha=async s=>b64(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)));
+const cookie=(r,n)=>((r.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(n+"="))||"").slice(n.length+1);
+const setCookie=v=>"qonline_session="+v+"; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200";
+const delCookie="qonline_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0";
+const baht=n=>Number(n||0)/100;
+const err=(m,s=400)=>Object.assign(new Error(m),{status:s});
+const statusLabel=s=>({WAITING:"รอเรียกคิว",CALLED:"กำลังเรียกคิว",IN_PROGRESS:"กำลังให้บริการ",COMPLETED:"เสร็จสิ้น",SKIPPED:"ข้ามคิว",CANCELLED:"ยกเลิก",NO_SHOW:"ไม่มาตามเรียก"}[s]||s);
+async function staticFile(env,path){
+ const pages=["/","/dashboard","/dashboard/","/services","/booking","/live","/reviews","/help","/contact","/terms","/privacy"];
+ const key=(pages.includes(path)||path.startsWith("/queue/"))?"site/index.html.gz":"site"+path+".gz";
+ const obj=await env.ASSETS.get(key); if(!obj)return t("Not Found",404);
+ const ext=path.split(".").pop();
+ const type=ext==="css"?"text/css; charset=utf-8":ext==="js"?"text/javascript; charset=utf-8":ext==="svg"?"image/svg+xml":ext==="png"?"image/png":ext==="jpg"||ext==="jpeg"?"image/jpeg":"text/html; charset=utf-8";
+ return new Response(obj.body,{headers:{"content-type":type,"content-encoding":"gzip","cache-control":pages.includes(path)?"no-store":"public, max-age=3600","x-content-type-options":"nosniff"}});
+}
+async function pwOk(password,encoded){
+ if(!encoded||!encoded.startsWith("pbkdf2$"))return false;
+ const p=encoded.split("$");if(p.length!==4)return false;
+ const salt=Uint8Array.from(atob(p[2].replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
+ const expected=Uint8Array.from(atob(p[3].replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);
+ const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt,iterations:Number(p[1]),hash:"SHA-256"},key,expected.length*8);
+ const actual=new Uint8Array(bits);let diff=0;for(let i=0;i<actual.length;i++)diff|=actual[i]^expected[i];return diff===0;
+}
+async function audit(env,actor,action,type,entity,meta={}){
+ await env.DB.prepare("INSERT INTO audit_logs(id,actor,action,entity_type,entity_id,metadata_json,created_at) VALUES(?,?,?,?,?,?,?)")
+ .bind(id("audit"),actor,action,type,entity||null,JSON.stringify(meta),now()).run();
+}
+async function auth(r,env){
+ const token=cookie(r,"qonline_session");if(!token)return null;
+ const row=await env.DB.prepare("SELECT id FROM admin_sessions WHERE token_hash=? AND expires_at>?").bind(await sha(token),now()).first();
+ if(!row)return null;await env.DB.prepare("UPDATE admin_sessions SET last_seen_at=? WHERE id=?").bind(now(),row.id).run();return {actor:"admin",id:row.id};
+}
+async function needAdmin(r,env){const a=await auth(r,env);if(!a)throw err("กรุณาเข้าสู่ระบบผู้ดูแลก่อน",401);return a;}
+async function ticket(env,b){
+ const old=await env.DB.prepare("SELECT id,ticket_no,queue_sequence,status FROM queue_tickets WHERE booking_id=?").bind(b.id).first();if(old)return old;
+ const s=await env.DB.prepare("UPDATE live_sessions SET queue_counter=queue_counter+1,updated_at=? WHERE id=? AND (max_queue IS NULL OR queue_counter<max_queue) RETURNING queue_counter").bind(now(),b.live_session_id).first();
+ if(!s)throw err("รอบให้บริการเต็มแล้ว",409);
+ const n=Number(s.queue_counter),no="Q-"+String(n).padStart(3,"0"),token=b.public_token||b64(crypto.getRandomValues(new Uint8Array(24))),qid=id("ticket");
+ await env.DB.prepare("INSERT INTO queue_tickets(id,booking_id,live_session_id,ticket_no,queue_sequence,status,created_at,public_token) VALUES(?,?,?,?,?,'WAITING',?,?)").bind(qid,b.id,b.live_session_id,no,n,now(),token).run();
+ await env.DB.prepare("INSERT INTO queue_events(id,queue_ticket_id,event_type,actor,metadata_json,created_at) VALUES(?,?,?,?,?,?)").bind(id("qevt"),qid,"TICKET_CREATED","system",JSON.stringify({ticketNo:no}),now()).run();
+ return {id:qid,ticket_no:no,queue_sequence:n,status:"WAITING"};
+}
+async function createBooking(r,env){
+ const x=await r.json();for(const k of ["serviceId","sessionId","displayName"])if(!String(x[k]||"").trim())throw err("กรุณากรอกข้อมูลที่จำเป็นให้ครบ");
+ const idem=String(x.idempotencyKey||"").slice(0,100);
+ if(idem){const old=await env.DB.prepare("SELECT booking_no,public_token,price_satang,service_name_snapshot FROM bookings WHERE idempotency_key=?").bind(idem).first();if(old)return {bookingNo:old.booking_no,publicToken:old.public_token,amountSatang:old.price_satang,serviceName:old.service_name_snapshot,isFree:Number(old.price_satang)===0,reused:true};}
+ const s=await env.DB.prepare("SELECT * FROM services WHERE id=? AND is_active=1").bind(x.serviceId).first();if(!s)throw err("ไม่พบบริการหรือบริการปิดรับจองแล้ว",404);
+ const live=await env.DB.prepare("SELECT * FROM live_sessions WHERE id=? AND booking_open=1 AND status IN('OPEN','LIVE')").bind(x.sessionId).first();if(!live)throw err("รอบให้บริการนี้ปิดรับจองแล้ว",409);
+ if(live.booking_closes_at&&new Date(live.booking_closes_at).getTime()<Date.now())throw err("รอบนี้หมดเวลารับจองแล้ว",409);
+ const price=s.is_free?0:Number(s.price_satang||0);if(!s.is_free&&price<=0)throw err("ราคาบริการไม่ถูกต้อง");
+ const display=String(x.displayName).trim().slice(0,80),handle=String(x.tiktokUsername||"").trim().replace(/^@/,"").slice(0,80),phone=String(x.phone||"").slice(0,30),line=String(x.lineId||"").slice(0,80);
+ let c=handle?await env.DB.prepare("SELECT id FROM customers WHERE lower(tiktok_username)=lower(?) LIMIT 1").bind(handle).first():null;
+ if(!c&&phone)c=await env.DB.prepare("SELECT id FROM customers WHERE display_name=? AND phone=? LIMIT 1").bind(display,phone).first();
+ const cid=c?c.id:id("cus");if(c)await env.DB.prepare("UPDATE customers SET display_name=?,phone=?,line_id=?,updated_at=? WHERE id=?").bind(display,phone,line,now(),cid).run();
+ const bid=id("book"),pid=id("pay"),publicToken=b64(crypto.getRandomValues(new Uint8Array(24))),bookingNo="QO-"+new Date().toISOString().slice(2,10).replaceAll("-","")+"-"+crypto.randomUUID().slice(0,4).toUpperCase();
+ const bookStatus=price===0?"PAID":"PENDING_PAYMENT";
+ const stmts=[];
+ if(!c)stmts.push(env.DB.prepare("INSERT INTO customers(id,tiktok_username,display_name,phone,line_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").bind(cid,handle,display,phone,line,now(),now()));
+ stmts.push(env.DB.prepare("INSERT INTO bookings(id,booking_no,live_session_id,customer_id,service_id,service_name_snapshot,price_satang,question,allow_live_reading,status,created_at,paid_at,updated_at,public_token,idempotency_key,payment_status,contact_line) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(bid,bookingNo,live.id,cid,s.id,s.name,price,String(x.question||"").slice(0,1500),x.allowLiveReading===false?0:1,bookStatus,now(),price===0?now():null,now(),publicToken,idem||null,price===0?"PAID":"UNPAID",line));
+ if(price>0)stmts.push(env.DB.prepare("INSERT INTO payments(id,booking_id,amount_satang,provider,status,created_at) VALUES(?,?,?,'THUNDER','PENDING',?)").bind(pid,bid,price,now()));
+ await env.DB.batch(stmts);
+ let ticketNo=null;if(price===0){const q=await ticket(env,{id:bid,live_session_id:live.id,public_token:publicToken});ticketNo=q.ticket_no;}
+ await audit(env,"customer","BOOKING_CREATED","booking",bid,{bookingNo,service:s.name,amountSatang:price});
+ return {bookingNo,publicToken,amountSatang:price,serviceName:s.name,isFree:price===0,ticketNo};
+}
+async function makeQr(env,no,token){
+ const b=await env.DB.prepare("SELECT * FROM bookings WHERE booking_no=? AND public_token=?").bind(no,token).first();if(!b)throw err("ไม่พบรายการจอง",404);
+ if(Number(b.price_satang)===0)throw err("รายการนี้เป็นบริการฟรี",409);
+ const p=await env.DB.prepare("SELECT * FROM payments WHERE booking_id=?").bind(b.id).first();if(!p)throw err("ไม่พบรายการชำระเงิน",404);
+ if(p.status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
+ if(!env.THUNDER_API_KEY||!env.THUNDER_PROMPTPAY_MSISDN)throw err("ระบบสร้าง QR ยังไม่ได้ตั้งค่า Thunder API Key และ PromptPay ID",503);
+ const res=await fetch("https://api.thunder.in.th/v1/qr/generate",{method:"POST",headers:{"Authorization":"Bearer "+env.THUNDER_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({type:"PROMPTPAY",msisdn:env.THUNDER_PROMPTPAY_MSISDN,amount:baht(p.amount_satang)})});
+ const data=await res.json().catch(()=>({}));if(!res.ok||data.status!==200||!data.data?.image||!data.data?.payload)throw err(data.message||"Thunder ไม่สามารถสร้าง QR Code ได้",502);
+ const expires=new Date(Date.now()+Math.max(3,Number(env.PAYMENT_QR_TTL_MINUTES||10))*60000).toISOString();
+ await env.DB.prepare("UPDATE payments SET qr_payload=?,expires_at=?,status='PENDING' WHERE id=?").bind(data.data.payload,expires,p.id).run();
+ return {qrImage:"data:"+(data.data.mime||"image/png")+";base64,"+data.data.image,expiresAt:expires,amountSatang:p.amount_satang};
+}
+async function verifySlip(r,env,no){
+ const form=await r.formData(),token=String(form.get("token")||""),file=form.get("slip");
+ if(!file||typeof file.arrayBuffer!=="function")throw err("กรุณาเลือกไฟล์สลิป");
+ if(file.size>5*1024*1024)throw err("ไฟล์สลิปต้องมีขนาดไม่เกิน 5 MB");
+ if(!["image/png","image/jpeg"].includes(file.type))throw err("รองรับเฉพาะไฟล์ PNG และ JPG");
+ const b=await env.DB.prepare("SELECT b.*,p.id AS payment_id,p.amount_satang,p.status AS pay_status FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.booking_no=? AND b.public_token=?").bind(no,token).first();
+ if(!b)throw err("ไม่พบรายการจอง",404);if(b.pay_status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
+ const bytes=await file.arrayBuffer(),digest=await crypto.subtle.digest("SHA-256",bytes),hash=Array.from(new Uint8Array(digest)).map(v=>v.toString(16).padStart(2,"0")).join("");
+ const key="private/payment-slips/"+b.booking_no+"/"+id("slip");
+ await env.ASSETS.put(key,bytes,{httpMetadata:{contentType:file.type},customMetadata:{bookingNo:b.booking_no,sha256:hash}});
+ await env.DB.prepare("UPDATE payments SET slip_object_key=?,slip_hash=?,uploaded_at=?,status='VERIFYING',rejection_reason=NULL WHERE id=?").bind(key,hash,now(),b.payment_id).run();
+ await env.DB.prepare("UPDATE bookings SET status='VERIFYING',payment_status='VERIFYING',updated_at=? WHERE id=?").bind(now(),b.id).run();
+ if(!env.THUNDER_API_KEY)return {success:true,status:"VERIFYING",message:"รับสลิปแล้ว กรุณารอเจ้าหน้าที่ตรวจสอบ"};
+ const payload=new FormData();payload.append("image",new Blob([bytes],{type:file.type}),file.name||"slip");
+ payload.append("matchAccount","true");payload.append("matchAmount",String(baht(b.amount_satang)));payload.append("checkDuplicate","true");
+ let result;try{const vr=await fetch("https://api.thunder.in.th/v2/verify/bank",{method:"POST",headers:{Authorization:"Bearer "+env.THUNDER_API_KEY},body:payload});result=await vr.json();if(!vr.ok)throw new Error(result.message||"Thunder verification failed");}catch(e){await audit(env,"system","SLIP_VERIFY_ERROR","payment",b.payment_id,{message:String(e.message||e)});return {success:true,status:"VERIFYING",message:"รับสลิปแล้ว แต่ระบบตรวจสอบอัตโนมัติขัดข้อง จะตรวจสอบด้วยเจ้าหน้าที่"};}
+ const d=result.data||{},ref=d.rawSlip?.transRef||d.transRef||null,amountOk=d.isAmountMatched===true,accountOk=d.matchedAccount===true,duplicate=d.isDuplicate===true;
+ const paid=amountOk&&accountOk&&!duplicate&&!!ref;
+ await env.DB.prepare("INSERT INTO slip_verifications(id,payment_id,provider_reference,is_duplicate,amount_satang,receiver_matched,amount_matched,response_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(id("verify"),b.payment_id,ref,duplicate?1:0,Number.isFinite(Number(d.amountInSlip))?Math.round(Number(d.amountInSlip)*100):null,accountOk?1:0,amountOk?1:0,JSON.stringify(result).slice(0,12000),now()).run().catch(()=>{});
+ if(paid){
+   const used=await env.DB.prepare("SELECT id FROM payments WHERE provider_reference=? AND id<>?").bind(ref,b.payment_id).first();if(used)return {success:true,status:"VERIFYING",message:"พบเลขอ้างอิงธุรกรรมซ้ำ กรุณารอเจ้าหน้าที่ตรวจสอบ"};
+   await env.DB.prepare("UPDATE payments SET status='PAID',provider_reference=?,verification_result_json=?,verified_at=?,paid_at=?,receiver_matched=1,amount_matched=1,duplicate_checked=1 WHERE id=? AND status='VERIFYING'").bind(ref,JSON.stringify(result).slice(0,12000),now(),now(),b.payment_id).run();
+   await env.DB.prepare("UPDATE bookings SET status='PAID',payment_status='PAID',paid_at=?,updated_at=? WHERE id=?").bind(now(),now(),b.id).run();
+   const q=await ticket(env,{id:b.id,live_session_id:b.live_session_id,public_token:b.public_token});
+   return {success:true,status:"PAID",ticketNo:q.ticket_no,message:"ตรวจสอบสลิปสำเร็จและยืนยันคิวแล้ว"};
+ }
+ await env.DB.prepare("UPDATE payments SET verification_result_json=?,receiver_matched=?,amount_matched=?,duplicate_checked=? WHERE id=?").bind(JSON.stringify(result).slice(0,12000),accountOk?1:0,amountOk?1:0,duplicate?1:0,b.payment_id).run();
+ return {success:true,status:"VERIFYING",message:"รับสลิปแล้ว แต่ยังยืนยันการชำระเงินไม่ได้ กรุณารอเจ้าหน้าที่ตรวจสอบ"};
+}
+async function adminRoute(r,env,url,path,method){
+ if(path==="/api/admin/login"&&method==="POST"){
+  const ip=await sha(r.headers.get("CF-Connecting-IP")||"unknown");
+  const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE ip_hash=? AND succeeded=0 AND attempted_at>datetime('now','-15 minutes')").bind(ip).first();
+  if(Number(count?.n||0)>=8)throw err("พยายามเข้าสู่ระบบหลายครั้ง กรุณารอ 15 นาที",429);
+  const x=await r.json(),row=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key='admin_password_hash'").first();
+  const ok=await pwOk(String(x.password||""),row?.setting_value||env.ADMIN_PASSWORD_HASH||"");
+  await env.DB.prepare("INSERT INTO auth_attempts(id,ip_hash,succeeded,attempted_at) VALUES(?,?,?,?)").bind(id("attempt"),ip,ok?1:0,now()).run();
+  if(!ok)throw err("รหัสเข้าใช้งานไม่ถูกต้อง",401);
+  const token=b64(crypto.getRandomValues(new Uint8Array(32))),session=id("sess");
+  await env.DB.prepare("INSERT INTO admin_sessions(id,token_hash,expires_at,created_at) VALUES(?,?,?,?)").bind(session,await sha(token),new Date(Date.now()+43200000).toISOString(),now()).run();
+  await audit(env,"admin","ADMIN_LOGIN","session",session);
+  return j({success:true},{status:200,headers:{"set-cookie":setCookie(token)}});
+ }
+ if(path==="/api/admin/logout"&&method==="POST"){
+  const token=cookie(r,"qonline_session");if(token)await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash=?").bind(await sha(token)).run();
+  return j({success:true},{status:200,headers:{"set-cookie":delCookie}});
+ }
+ const actor=await needAdmin(r,env);
+ if(path==="/api/admin/me"&&method==="GET")return j({authenticated:true});
+ if(path==="/api/admin/dashboard"&&method==="GET"){
+  const [a,b,c,d,e]=await Promise.all([
+   env.DB.prepare("SELECT COUNT(*) n FROM bookings WHERE date(created_at)=date('now')").first(),
+   env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE status='WAITING'").first(),
+   env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE status='IN_PROGRESS'").first(),
+   env.DB.prepare("SELECT COALESCE(SUM(amount_satang),0) n FROM payments WHERE status='PAID' AND date(paid_at)=date('now')").first(),
+   env.DB.prepare("SELECT COUNT(*) n FROM payments WHERE status='VERIFYING'").first()
+  ]);
+  const done=await env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE status='COMPLETED' AND date(completed_at)=date('now')").first();
+  const free=await env.DB.prepare("SELECT COUNT(*) n FROM bookings WHERE price_satang=0 AND date(created_at)=date('now')").first();
+  const recent=await env.DB.prepare("SELECT q.ticket_no,q.status AS queue_status,c.display_name,b.service_name_snapshot FROM queue_tickets q JOIN bookings b ON b.id=q.booking_id JOIN customers c ON c.id=b.customer_id ORDER BY q.created_at DESC LIMIT 8").all();
+  return j({todayBookings:Number(a?.n||0),waiting:Number(b?.n||0),inService:Number(c?.n||0),todayRevenue:Number(d?.n||0),verifyingPayments:Number(e?.n||0),completedToday:Number(done?.n||0),freeToday:Number(free?.n||0),recentQueue:recent.results||[]});
+ }
+ if(path==="/api/admin/queue"&&method==="GET"){
+  const [q,s]=await Promise.all([
+   env.DB.prepare("SELECT q.*,b.price_satang,b.question,b.service_name_snapshot,c.display_name,c.tiktok_username FROM queue_tickets q JOIN bookings b ON b.id=q.booking_id JOIN customers c ON c.id=b.customer_id ORDER BY CASE q.status WHEN 'IN_PROGRESS' THEN 0 WHEN 'CALLED' THEN 1 WHEN 'WAITING' THEN 2 ELSE 3 END,q.queue_sequence DESC LIMIT 300").all(),
+   env.DB.prepare("SELECT id,title,status,queue_counter,max_queue FROM live_sessions ORDER BY starts_at DESC LIMIT 100").all()
+  ]);return j({queue:q.results||[],sessions:s.results||[]});
+ }
+ if(path==="/api/admin/bookings"&&method==="GET"){
+  const x=await env.DB.prepare("SELECT b.*,c.display_name,c.tiktok_username,q.ticket_no,q.status AS queue_status FROM bookings b JOIN customers c ON c.id=b.customer_id LEFT JOIN queue_tickets q ON q.booking_id=b.id ORDER BY b.created_at DESC LIMIT 500").all();return j({bookings:x.results||[]});
+ }
+ if(path==="/api/admin/services"&&method==="GET"){const x=await env.DB.prepare("SELECT * FROM services ORDER BY created_at DESC").all();return j({services:x.results||[]});}
+ if(path==="/api/admin/services"&&method==="POST"){
+  const x=await r.json();if(!String(x.name||"").trim())throw err("กรุณาระบุชื่อบริการ");
+  const sid=id("svc");await env.DB.prepare("INSERT INTO services(id,name,description,price_satang,duration_minutes,is_free,is_active,created_at,updated_at,slug,questions_limit,is_featured) VALUES(?,?,?,?,?,?,?,?,?,?,?,0)")
+   .bind(sid,String(x.name).trim().slice(0,120),String(x.description||""),Math.max(0,Math.round(Number(x.priceSatang)||0)),Math.max(1,Number(x.durationMinutes)||10),x.isFree?1:0,x.isActive===false?0:1,now(),now(),("service-"+sid.slice(-8)).toLowerCase(),1).run();
+  await audit(env,actor.actor,"SERVICE_CREATED","service",sid);return j({success:true,id:sid},201);
+ }
+ const sm=path.match(/^\/api\/admin\/services\/([^/]+)$/);
+ if(sm&&method==="PUT"){
+  const x=await r.json();await env.DB.prepare("UPDATE services SET name=?,description=?,price_satang=?,duration_minutes=?,is_free=?,is_active=?,updated_at=? WHERE id=?")
+  .bind(String(x.name||"").trim().slice(0,120),String(x.description||""),Math.max(0,Math.round(Number(x.priceSatang)||0)),Math.max(1,Number(x.durationMinutes)||10),x.isFree?1:0,x.isActive===false?0:1,now(),sm[1]).run();
+  await audit(env,actor.actor,"SERVICE_UPDATED","service",sm[1]);return j({success:true});
+ }
+ if(path==="/api/admin/sessions"&&method==="GET"){const x=await env.DB.prepare("SELECT *,(SELECT COUNT(*) FROM queue_tickets q WHERE q.live_session_id=live_sessions.id) AS booked_count FROM live_sessions ORDER BY starts_at DESC LIMIT 200").all();return j({sessions:x.results||[]});}
+ if(path==="/api/admin/sessions"&&method==="POST"){
+  const x=await r.json();if(!String(x.title||"").trim()||!x.startsAt)throw err("กรุณาระบุชื่อรอบและเวลาเริ่ม");
+  const sid=id("live");await env.DB.prepare("INSERT INTO live_sessions(id,title,tiktok_handle,live_url,starts_at,max_queue,status,created_at,updated_at,booking_open) VALUES(?,?,?,?,?,?,'OPEN',?,?,1)")
+  .bind(sid,String(x.title).slice(0,120),String(x.tiktokHandle||""),String(x.liveUrl||""),x.startsAt,x.maxQueue?Number(x.maxQueue):null,now(),now()).run();
+  await audit(env,actor.actor,"SESSION_CREATED","live_session",sid);return j({success:true,id:sid},201);
+ }
+ const lm=path.match(/^\/api\/admin\/sessions\/([^/]+)$/);
+ if(lm&&method==="PATCH"){const x=await r.json();await env.DB.prepare("UPDATE live_sessions SET booking_open=?,updated_at=? WHERE id=?").bind(x.bookingOpen?1:0,now(),lm[1]).run();await audit(env,actor.actor,"SESSION_BOOKING_TOGGLE","live_session",lm[1],{bookingOpen:!!x.bookingOpen});return j({success:true});}
+ if(path==="/api/admin/payments"&&method==="GET"){
+  const x=await env.DB.prepare("SELECT p.*,b.booking_no,c.display_name FROM payments p JOIN bookings b ON b.id=p.booking_id JOIN customers c ON c.id=b.customer_id ORDER BY p.created_at DESC LIMIT 500").all();return j({payments:x.results||[]});
+ }
+ const pm=path.match(/^\/api\/admin\/payments\/([^/]+)\/(approve|reject|slip)$/);
+ if(pm&&method==="GET"&&pm[2]==="slip"){
+  const p=await env.DB.prepare("SELECT slip_object_key FROM payments WHERE id=?").bind(pm[1]).first();if(!p?.slip_object_key)throw err("ไม่พบไฟล์สลิป",404);
+  const o=await env.ASSETS.get(p.slip_object_key);if(!o)throw err("ไม่พบไฟล์ใน R2",404);
+  return new Response(o.body,{headers:{"content-type":o.httpMetadata?.contentType||"application/octet-stream","cache-control":"private, no-store","content-disposition":"inline","x-content-type-options":"nosniff"}});
+ }
+ if(pm&&method==="POST"){
+  const p=await env.DB.prepare("SELECT p.*,b.id AS bid,b.live_session_id,b.public_token,b.booking_no FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE p.id=?").bind(pm[1]).first();if(!p)throw err("ไม่พบรายการชำระเงิน",404);
+  if(pm[2]==="approve"){
+   if(p.status==="PAID")return j({success:true});if(p.status!=="VERIFYING")throw err("รายการนี้ไม่ได้อยู่ในสถานะรอตรวจสอบ",409);
+   await env.DB.prepare("UPDATE payments SET status='PAID',verified_at=?,paid_at=?,rejection_reason=NULL WHERE id=?").bind(now(),now(),p.id).run();
+   await env.DB.prepare("UPDATE bookings SET status='PAID',payment_status='PAID',paid_at=?,updated_at=? WHERE id=?").bind(now(),now(),p.bid).run();
+   const q=await ticket(env,{id:p.bid,live_session_id:p.live_session_id,public_token:p.public_token});await audit(env,actor.actor,"PAYMENT_MANUAL_APPROVE","payment",p.id,{bookingNo:p.booking_no});return j({success:true,ticketNo:q.ticket_no});
+  }
+  const x=await r.json();await env.DB.prepare("UPDATE payments SET status='REJECTED',rejection_reason=?,verified_at=? WHERE id=?").bind(String(x.reason||"ไม่ผ่านการตรวจสอบ").slice(0,255),now(),p.id).run();
+  await env.DB.prepare("UPDATE bookings SET status='PENDING_PAYMENT',payment_status='REJECTED',updated_at=? WHERE id=?").bind(now(),p.bid).run();
+  await audit(env,actor.actor,"PAYMENT_MANUAL_REJECT","payment",p.id,{reason:x.reason||""});return j({success:true});
+ }
+ if(path==="/api/admin/customers"&&method==="GET"){
+  const x=await env.DB.prepare("SELECT c.id,c.display_name,c.tiktok_username,c.phone,c.created_at,COUNT(DISTINCT b.id) booking_count,COALESCE(SUM(CASE WHEN p.status='PAID' THEN p.amount_satang ELSE 0 END),0) total_spend FROM customers c LEFT JOIN bookings b ON b.customer_id=c.id LEFT JOIN payments p ON p.booking_id=b.id GROUP BY c.id ORDER BY c.created_at DESC LIMIT 500").all();return j({customers:x.results||[]});
+ }
+ const qm=path.match(/^\/api\/admin\/queue\/([^/]+)\/(call|start|complete|skip)$/);
+ if(qm&&method==="POST"){
+  const [,qid,action]=qm,q=await env.DB.prepare("SELECT * FROM queue_tickets WHERE id=?").bind(qid).first();if(!q)throw err("ไม่พบคิว",404);
+  if(action==="call"){
+   const active=await env.DB.prepare("SELECT id FROM queue_tickets WHERE live_session_id=? AND status IN('CALLED','IN_PROGRESS') LIMIT 1").bind(q.live_session_id).first();if(active&&active.id!==qid)throw err("มีคิวที่กำลังเรียกหรือให้บริการอยู่แล้ว",409);
+   await env.DB.prepare("UPDATE queue_tickets SET status='CALLED',called_at=?,last_called_at=?,call_count=call_count+1 WHERE id=? AND status IN('WAITING','SKIPPED')").bind(now(),now(),qid).run();
+  } else if(action==="start"){
+   const active=await env.DB.prepare("SELECT id FROM queue_tickets WHERE live_session_id=? AND status='IN_PROGRESS' LIMIT 1").bind(q.live_session_id).first();if(active&&active.id!==qid)throw err("มีคิวที่กำลังให้บริการอยู่แล้ว",409);
+   const x=await env.DB.prepare("UPDATE queue_tickets SET status='IN_PROGRESS',started_at=? WHERE id=? AND status='CALLED'").bind(now(),qid).run();if(!x.meta?.changes)throw err("กรุณาเรียกคิวก่อนเริ่มบริการ",409);
+  } else if(action==="complete"){
+   const next=await env.DB.prepare("SELECT id FROM queue_tickets WHERE live_session_id=? AND status='WAITING' ORDER BY queue_sequence LIMIT 1").bind(q.live_session_id).first();
+   const stmts=[env.DB.prepare("UPDATE queue_tickets SET status='COMPLETED',completed_at=? WHERE id=? AND status='IN_PROGRESS'").bind(now(),qid),env.DB.prepare("UPDATE bookings SET status='COMPLETED',completed_at=?,updated_at=? WHERE id=?").bind(now(),now(),q.booking_id)];
+   if(next)stmts.push(env.DB.prepare("UPDATE queue_tickets SET status='CALLED',called_at=?,last_called_at=?,call_count=call_count+1 WHERE id=? AND status='WAITING' AND NOT EXISTS(SELECT 1 FROM queue_tickets WHERE live_session_id=? AND status IN('CALLED','IN_PROGRESS'))").bind(now(),now(),next.id,q.live_session_id));
+   const rs=await env.DB.batch(stmts);if(!rs[0]?.meta?.changes)throw err("คิวนี้ไม่ได้อยู่ในสถานะกำลังให้บริการ",409);
+  } else {
+   const x=await env.DB.prepare("UPDATE queue_tickets SET status='SKIPPED' WHERE id=? AND status IN('WAITING','CALLED')").bind(qid).run();if(!x.meta?.changes)throw err("ไม่สามารถข้ามคิวนี้ได้",409);
+  }
+  await env.DB.prepare("INSERT INTO queue_events(id,queue_ticket_id,event_type,actor,metadata_json,created_at) VALUES(?,?,?,?,?,?)").bind(id("qevt"),qid,action.toUpperCase(),actor.actor,JSON.stringify({previousStatus:q.status}),now()).run();
+  await audit(env,actor.actor,"QUEUE_"+action.toUpperCase(),"queue_ticket",qid);return j({success:true});
+ }
+ throw err("ไม่พบ API หลังบ้าน",404);
+}
+async function publicRoute(r,env,url,path,method){
+ if(path==="/api/health"&&method==="GET")return j({ok:true,service:"q-online",timestamp:now(),database:!!env.DB,storage:!!env.ASSETS});
+ if(path==="/api/services"&&method==="GET"){
+  const x=await env.DB.prepare("SELECT s.id,s.name,s.slug,s.description,s.price_satang,s.duration_minutes,s.is_free,s.is_featured,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.is_active=1 ORDER BY s.is_featured DESC,s.created_at DESC").all();return j({services:x.results||[]});
+ }
+ if(path==="/api/sessions"&&method==="GET"){
+  const x=await env.DB.prepare("SELECT s.id,s.title,s.live_url,s.starts_at,s.booking_closes_at,s.max_queue,s.status,s.queue_counter,s.booking_open,(SELECT COUNT(*) FROM queue_tickets q WHERE q.live_session_id=s.id AND q.status<>'CANCELLED') booked_count FROM live_sessions s WHERE s.booking_open=1 AND s.status IN('OPEN','LIVE') AND (s.booking_closes_at IS NULL OR s.booking_closes_at>?) ORDER BY s.starts_at LIMIT 30").bind(now()).all();return j({sessions:x.results||[]});
+ }
+ if(path==="/api/bookings"&&method==="POST")return j(await createBooking(r,env),201);
+ const qr=path.match(/^\/api\/payments\/([^/]+)\/qr$/);if(qr&&method==="POST"){const x=await r.json();return j(await makeQr(env,qr[1],String(x.token||"")));}
+ const sl=path.match(/^\/api\/payments\/([^/]+)\/slip$/);if(sl&&method==="POST")return j(await verifySlip(r,env,sl[1]));
+ const tr=path.match(/^\/api\/queue\/([^/]+)$/);if(tr&&method==="GET"){
+  const token=url.searchParams.get("token")||"",b=await env.DB.prepare("SELECT id,booking_no,service_name_snapshot,status,payment_status,live_session_id,public_token FROM bookings WHERE booking_no=? AND public_token=?").bind(tr[1],token).first();if(!b)throw err("ไม่พบรายการจองหรือ Token ไม่ถูกต้อง",404);
+  const q=await env.DB.prepare("SELECT ticket_no,status,queue_sequence,called_at,started_at,completed_at FROM queue_tickets WHERE booking_id=?").bind(b.id).first();
+  let ahead=0,duration=10;if(q){const a=await env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE live_session_id=? AND status IN('WAITING','CALLED','IN_PROGRESS') AND queue_sequence<?").bind(b.live_session_id,q.queue_sequence).first();ahead=Number(a?.n||0);const s=await env.DB.prepare("SELECT duration_minutes FROM services WHERE id=(SELECT service_id FROM bookings WHERE id=?)").bind(b.id).first();duration=Number(s?.duration_minutes||10);}
+  return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,bookingStatus:b.status,paymentStatus:b.payment_status,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,queueStatusLabel:q?statusLabel(q.status):b.status,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
+ }
+ return null;
+}
+export default {async fetch(r,env){
+ const u=new URL(r.url),p=u.pathname,m=r.method;
+ try{
+  if(m==="OPTIONS")return new Response(null,{status:204,headers:{"Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,OPTIONS","Access-Control-Allow-Headers":"Content-Type","Access-Control-Max-Age":"86400"}});
+  if(!env.DB||!env.ASSETS)return j({error:"Worker bindings DB และ ASSETS ยังไม่พร้อม"},503);
+  if(p.startsWith("/api/admin/"))return await adminRoute(r,env,u,p,m);
+  if(p.startsWith("/api/")){const x=await publicRoute(r,env,u,p,m);return x||j({error:"ไม่พบ API"},404);}
+  if(p==="/"||p==="/dashboard"||p==="/dashboard/"||p==="/services"||p==="/booking"||p==="/live"||p==="/reviews"||p==="/help"||p==="/contact"||p==="/terms"||p==="/privacy"||p.startsWith("/queue/")||p.startsWith("/assets/"))return await staticFile(env,p);
+  return t("Not Found",404);
+ }catch(e){console.error("q-online",e);return j({error:e.message||"เกิดข้อผิดพลาดภายในระบบ"},e.status||500);}
+}};
