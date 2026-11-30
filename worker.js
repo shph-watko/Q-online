@@ -122,11 +122,11 @@ async function adminRoute(r,env,url,path,method){
   const token=b64(crypto.getRandomValues(new Uint8Array(32))),session=id("sess");
   await env.DB.prepare("INSERT INTO admin_sessions(id,token_hash,expires_at,created_at) VALUES(?,?,?,?)").bind(session,await sha(token),new Date(Date.now()+43200000).toISOString(),now()).run();
   await audit(env,"admin","ADMIN_LOGIN","session",session);
-  return j({success:true},{status:200,headers:{"set-cookie":setCookie(token)}});
+  return j({success:true},200,{"set-cookie":setCookie(token)});
  }
  if(path==="/api/admin/logout"&&method==="POST"){
   const token=cookie(r,"qonline_session");if(token)await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash=?").bind(await sha(token)).run();
-  return j({success:true},{status:200,headers:{"set-cookie":delCookie}});
+  return j({success:true},200,{"set-cookie":delCookie});
  }
  const actor=await needAdmin(r,env);
  if(path==="/api/admin/me"&&method==="GET")return j({authenticated:true});
