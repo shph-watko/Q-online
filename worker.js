@@ -78,8 +78,12 @@ async function makeQr(env,no,token){
  const res=await fetch("https://api.thunder.in.th/v1/qr/generate",{method:"POST",headers:{"Authorization":"Bearer "+env.THUNDER_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({type:"PROMPTPAY",msisdn:env.THUNDER_PROMPTPAY_MSISDN,amount:baht(p.amount_satang)})});
  const data=await res.json().catch(()=>({}));if(!res.ok||data.status!==200||!data.data?.image||!data.data?.payload)throw err(data.message||"Thunder ไม่สามารถสร้าง QR Code ได้",502);
  const expires=new Date(Date.now()+Math.max(3,Number(env.PAYMENT_QR_TTL_MINUTES||10))*60000).toISOString();
- await env.DB.prepare("UPDATE payments SET qr_payload=?,expires_at=?,status='PENDING' WHERE id=?").bind(data.data.payload,expires,p.id).run();
- return {qrImage:"data:"+(data.data.mime||"image/png")+";base64,"+data.data.image,expiresAt:expires,amountSatang:p.amount_satang};
+ const mime=data.data.mime||"image/png";
+ const imageBytes=Uint8Array.from(atob(data.data.image),c=>c.charCodeAt(0));
+ const qrKey="private/payment-qr/"+b.booking_no+"/"+id("qr");
+ await env.ASSETS.put(qrKey,imageBytes,{httpMetadata:{contentType:mime},customMetadata:{bookingNo:b.booking_no,paymentId:p.id}});
+ await env.DB.prepare("UPDATE payments SET qr_payload=?,qr_image_object_key=?,expires_at=?,status='PENDING' WHERE id=?").bind(data.data.payload,qrKey,expires,p.id).run();
+ return {qrImage:"data:"+mime+";base64,"+data.data.image,expiresAt:expires,amountSatang:p.amount_satang};
 }
 async function verifySlip(r,env,no){
  const form=await r.formData(),token=String(form.get("token")||""),file=form.get("slip");
