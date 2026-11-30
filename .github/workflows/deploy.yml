@@ -1,0 +1,59 @@
+name: Deploy Q-Online
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "worker.js"
+      - "wrangler.jsonc"
+      - "package.json"
+      - "migrations/**"
+      - "public/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Check Worker syntax
+        run: npm run check
+
+      - name: Upload static assets and deploy Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          if [[ -z "${CLOUDFLARE_API_TOKEN}" || -z "${CLOUDFLARE_ACCOUNT_ID}" ]]; then
+            echo "Deployment skipped: add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in GitHub Actions secrets." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          mkdir -p .deploy/site/assets
+          gzip -n -9 -c public/index.html > .deploy/site/index.html.gz
+          gzip -n -9 -c public/assets/styles.css > .deploy/site/assets/styles.css.gz
+          gzip -n -9 -c public/assets/app.js > .deploy/site/assets/app.js.gz
+
+          npx wrangler r2 object put fortune-queue-assets/site/index.html.gz \
+            --file .deploy/site/index.html.gz --content-type text/html --content-encoding gzip --remote
+          npx wrangler r2 object put fortune-queue-assets/site/assets/styles.css.gz \
+            --file .deploy/site/assets/styles.css.gz --content-type text/css --content-encoding gzip --remote
+          npx wrangler r2 object put fortune-queue-assets/site/assets/app.js.gz \
+            --file .deploy/site/assets/app.js.gz --content-type text/javascript --content-encoding gzip --remote
+
+          npx wrangler deploy
