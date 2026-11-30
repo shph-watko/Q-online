@@ -10,7 +10,7 @@ Modern online service booking, payment and queue management.
 - R2: `fortune-queue-assets`
 
 ## Stack
-React-style lightweight customer/admin frontend, TypeScript-ready Worker API, Cloudflare D1, R2 and Thunder Solution payment integration.
+Lightweight responsive customer/admin frontend (HTML, CSS and JavaScript), Cloudflare Worker API, D1, R2 and Thunder Solution integration.
 
 ## Design
 Minimal Modern UI using the supplied soft yellow, peach, light-blue, pale-gray and white palette. Fonts: IBM Plex Sans Thai and Inter. Icons: Lucide-style line icons. Admin dialogs are centered, responsive and medium/large. No TH Sarabun PSK, sticker emoji or SweetAlert2.
