@@ -1,22 +1,22 @@
 # Q-Online
 
-Modern online service booking, payment, and live queue management.
-
-## Project
+Modern online service booking, payment and queue management.
 
 - GitHub: `shph-watko/Q-online`
 - Cloudflare Worker: `q-online`
-- Frontend: React + TypeScript + Vite
-- API: Hono on Cloudflare Workers
-- Database: Cloudflare D1
-- Object storage: Cloudflare R2
-- Queue realtime: Durable Objects + WebSocket
-- Payment: Thunder Solution integration (credentials supplied via Cloudflare secrets)
+- Public URL: https://q-online.hr-phonixcenter.workers.dev
+- Admin URL: https://q-online.hr-phonixcenter.workers.dev/dashboard
+- D1: `fortune_queue`
+- R2: `fortune-queue-assets`
+
+## Stack
+React-style lightweight customer/admin frontend, TypeScript-ready Worker API, Cloudflare D1, R2 and Thunder Solution payment integration.
+
+## Design
+Minimal Modern UI using the supplied soft yellow, peach, light-blue, pale-gray and white palette. Fonts: IBM Plex Sans Thai and Inter. Icons: Lucide-style line icons. Admin dialogs are centered, responsive and medium/large. No TH Sarabun PSK, sticker emoji or SweetAlert2.
 
 ## Security
-
-Never commit admin passwords, session secrets, Thunder API keys, R2 credentials, or customer payment slips.
+Never commit administrator passcodes, session credentials, Thunder API keys, or customer payment slips. Use Cloudflare Worker Secrets. See [implementation notes](docs/IMPLEMENTATION.md).
 
 ## Status
-
-Initial project scaffold is being built. See `docs/IMPLEMENTATION.md` for the deployment checklist.
+Initial storefront, admin dashboard, D1-backed booking/queue APIs and R2 static assets have been deployed. Payment automation remains disabled until merchant Thunder credentials are configured.
