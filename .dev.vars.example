@@ -1,0 +1,6 @@
+# Local-only variables. Never commit real credentials.
+# Add the PBKDF2 hash of the administrator passcode, not the passcode itself.
+ADMIN_PASSWORD_HASH=
+THUNDER_API_KEY=
+THUNDER_PROMPTPAY_MSISDN=
+PAYMENT_QR_TTL_MINUTES=10
