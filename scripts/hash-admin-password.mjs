@@ -38,8 +38,8 @@ const password = await new Promise((resolve, reject) => {
   stdin.on("data", onData);
 });
 
-if (password.length < 10) {
-  throw new Error("Use a passcode with at least 10 characters.");
+if (password.length < 8) {
+  throw new Error("Use a passcode with at least 8 characters.");
 }
 
 const iterations = 600_000;
