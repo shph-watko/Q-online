@@ -77,3 +77,15 @@ Admin (requires the HttpOnly session cookie):
 - Turnstile, LINE OA, email, multi-staff permissions, refunds, advanced CMS, advanced promotions, and multi-provider dispatch are staged follow-up features.
 - The owner should verify the recipient account and amount against the actual bank account before manually approving any slip.
 - The upload endpoint stores slips in the private R2 prefix and never returns their object keys to customers.
+
+
+## GitHub Actions deployment
+
+A workflow is included at `.github/workflows/deploy.yml`. On pushes to `main`, it checks the Worker source, compresses the static site, uploads the compressed HTML/CSS/JS to the existing R2 bucket, and deploys Worker `q-online`.
+
+Before automatic deployment can run, add these repository Actions secrets in GitHub:
+
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token with the account permissions required to deploy Workers and write objects to the target R2 bucket.
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID.
+
+Until both secrets exist, the workflow records a notice and skips deployment rather than failing. The app's runtime secrets (`ADMIN_PASSWORD_HASH`, `THUNDER_API_KEY`, `THUNDER_PROMPTPAY_MSISDN`) remain Worker secrets and are not part of GitHub Actions.
