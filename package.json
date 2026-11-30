@@ -1,0 +1,17 @@
+{
+  "name": "q-online",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Q-Online service booking, payment and queue management on Cloudflare",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "node --check worker.js",
+    "db:migrate:local": "wrangler d1 migrations apply fortune_queue --local",
+    "db:migrate:remote": "wrangler d1 migrations apply fortune_queue --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
