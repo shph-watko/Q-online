@@ -14,6 +14,7 @@ INSERT OR IGNORE INTO app_settings(setting_key,setting_value) VALUES
 ('require_payment_before_queue','1'),
 ('skip_queue_rule','end'),
 ('qr_expiry_minutes','10'),
+('promptpay_ewallet_id',''),
 ('verify_amount_enabled','1'),
 ('verify_recipient_enabled','1'),
 ('verify_duplicate_enabled','1'),
