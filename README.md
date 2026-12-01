@@ -24,3 +24,7 @@ Initial storefront, admin dashboard, D1-backed booking/queue APIs and R2 static 
 
 ## GitHub deployment
 The repository includes a GitHub Actions workflow for deploying Worker `q-online` and uploading the static files to R2 as ordinary uncompressed web assets. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository Actions secrets to enable push-to-main deployment.
+
+
+## Admin sign-in
+The dashboard accepts a normal passcode. Set the Cloudflare Worker Secret named `ADMIN_PASSWORD` to the chosen passcode. Do not use a PBKDF2 hash for this setting.
