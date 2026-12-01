@@ -1,48 +1,50 @@
 # Q-Online Implementation
 
-## Cloudflare resources currently connected
+## Cloudflare resources
 
 - Worker: `q-online`
 - D1: `fortune_queue`
 - R2: `fortune-queue-assets`
-- Worker public URL: `https://q-online.hr-phonixcenter.workers.dev`
+- Public URL: `https://q-online.hr-phonixcenter.workers.dev`
+- Admin URL: `https://q-online.hr-phonixcenter.workers.dev/dashboard`
 
-These resources already existed and were reused. The initial data in D1 was preserved.
+## Administrator passcode (plain passcode entry)
 
-## Run locally
+The administrator enters a normal passcode in the dashboard. The passcode is stored only as a Cloudflare Worker Secret, not in GitHub, frontend code, or D1.
 
-1. Install Node.js 20+.
+Set this Worker Secret:
+
+- Name: `ADMIN_PASSWORD`
+- Value: the administrator's actual passcode (for this store, the owner-selected passcode).
+
+In Cloudflare Dashboard open Workers & Pages > q-online > Settings > Variables and Secrets > Add > Secret. After saving, deploy/restart the Worker if prompted.
+
+The Worker compares the submitted passcode with the secret using a constant-time comparison. The secret binding is not exposed to the browser. For backward compatibility only, the Worker still recognizes the previous PBKDF2 hash configuration when `ADMIN_PASSWORD` is absent; the direct `ADMIN_PASSWORD` secret takes precedence.
+
+## Thunder payment configuration
+
+Set these as Worker Secrets only after obtaining the real merchant credentials:
+
+- `THUNDER_API_KEY`
+- `THUNDER_PROMPTPAY_MSISDN`
+- `PAYMENT_QR_TTL_MINUTES` (optional, defaults to 10 minutes)
+
+QR generation and slip verification are implemented but cannot complete live payments until the merchant account credentials and receiving PromptPay identifier are configured and tested.
+
+## Local development
+
+1. Install Node.js 20+ and Git.
 2. Run `npm install`.
-3. Copy `.dev.vars.example` to `.dev.vars` and enter local-only values.
-4. Run `npm run dev`.
+3. Run `npm run dev`.
+4. Never place production secrets in committed files.
 
-## Deploy
+## Deployment
 
-Connect `shph-watko/Q-online` to Cloudflare Workers Builds, or use `npx wrangler deploy` after authenticating Wrangler. Keep the configured Worker name `q-online`.
+The GitHub Actions workflow at `.github/workflows/deploy.yml` uploads uncompressed HTML/CSS/JavaScript assets to R2 and deploys Worker `q-online`.
 
-The Worker must have these bindings:
+Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub Actions repository secrets to enable push-to-main deployment. The Cloudflare token needs permission to deploy Workers and write to the target R2 bucket.
 
-- `DB`: D1 database `fortune_queue`
-- `ASSETS`: R2 bucket `fortune-queue-assets`
-
-The public website assets are stored in R2 under `site/` as ordinary uncompressed HTML/CSS/JavaScript objects with explicit content types. The Worker serves those assets and the API from one origin.
-
-## Required credentials before production use
-
-Do not put any credential in source control.
-
-Set these through Cloudflare Dashboard > Workers & Pages > q-online > Settings > Variables and Secrets:
-
-- `ADMIN_PASSWORD_HASH`: PBKDF2-SHA256 hash using 100,000 iterations (supported by Cloudflare Workers Web Crypto) in the format `pbkdf2$iterations$saltBase64Url$hashBase64Url`. Never set the plaintext passcode.
-- `THUNDER_API_KEY`: Thunder API key from the merchant account.
-- `THUNDER_PROMPTPAY_MSISDN`: PromptPay recipient configured for the merchant account.
-- `PAYMENT_QR_TTL_MINUTES`: optional QR expiry in minutes (default 10).
-
-The application checks the Worker secret `ADMIN_PASSWORD_HASH` first, then the legacy D1 `app_settings.admin_password_hash` value. Use the repository helper (`npm run admin:hash`) to generate a PBKDF2-SHA256 value using 100,000 iterations, which is the maximum supported by the current Cloudflare Workers Web Crypto runtime. Add the generated value as a Worker Secret named `ADMIN_PASSWORD_HASH`; it overrides the legacy D1 value. A legacy hash with a higher iteration count is rejected with a setup message rather than causing a Web Crypto exception.
-
-The current connected deployment does not yet have the Thunder merchant credentials. QR creation will return a configuration error until both Thunder values have been supplied. Uploaded slips can be marked for manual review when the API key is absent.
-
-## Current implemented API
+## Current API
 
 Public:
 - `GET /api/health`
@@ -53,7 +55,7 @@ Public:
 - `POST /api/payments/:bookingNo/slip`
 - `GET /api/queue/:bookingNo?token=...`
 
-Admin (requires the HttpOnly session cookie):
+Admin (requires HttpOnly session cookie):
 - `POST /api/admin/login`
 - `GET /api/admin/me`
 - `POST /api/admin/logout`
@@ -70,22 +72,10 @@ Admin (requires the HttpOnly session cookie):
 - `GET /api/admin/customers`
 - `POST /api/admin/queue/:id/call|start|complete|skip`
 
-## Important scope notes
+## Important production notes
 
-- The current queue screen refreshes by requesting current queue data; Durable Objects and WebSocket push are planned hardening, not part of this initial runtime.
-- Queue completion and next-call are implemented through D1 updates and guarded status transitions. A dedicated Durable Object coordinator and concurrency/load testing are still recommended before handling very high concurrency.
-- Turnstile, LINE OA, email, multi-staff permissions, refunds, advanced CMS, advanced promotions, and multi-provider dispatch are staged follow-up features.
-- The owner should verify the recipient account and amount against the actual bank account before manually approving any slip.
-- The upload endpoint stores slips in the private R2 prefix and never returns their object keys to customers.
-
-
-## GitHub Actions deployment
-
-A workflow is included at `.github/workflows/deploy.yml`. On pushes to `main`, it checks the Worker source, compresses the static site, uploads the compressed HTML/CSS/JS to the existing R2 bucket, and deploys Worker `q-online`.
-
-Before automatic deployment can run, add these repository Actions secrets in GitHub:
-
-- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token with the account permissions required to deploy Workers and write objects to the target R2 bucket.
-- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID.
-
-Until both secrets exist, the workflow records a notice and skips deployment rather than failing. The app's runtime secrets (`ADMIN_PASSWORD_HASH`, `THUNDER_API_KEY`, `THUNDER_PROMPTPAY_MSISDN`) remain Worker secrets and are not part of GitHub Actions.
+- Current queue updates use refresh/polling. Durable Objects + WebSocket push remain a follow-up.
+- Test payment verification against the actual merchant account before receiving customer payments.
+- Queue operations should undergo concurrency/load testing before a high-volume launch.
+- Private payment slips are stored in R2 and returned only through an authenticated admin route.
+- Use a secure, unique administrator passcode and change it if it is ever shared.
