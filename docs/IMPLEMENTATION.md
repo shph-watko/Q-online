@@ -113,3 +113,19 @@ The `/dashboard` Settings area is divided into five working sections:
 - 17.5 Admin passcode change, session duration, login lockout, active sessions, login history, secret guidance and private file access.
 
 Settings are stored in D1 `app_settings`; uploaded logo, favicon and banner files are stored in R2. Worker Secrets are not readable by the application and must be managed in the Cloudflare dashboard. The new settings page is served as `/assets/settings.js`.
+
+
+## Bank slip verification and duplicate prevention
+
+Paid bookings use Thunder Solution API v2 `POST /verify/bank` with the uploaded image, expected amount, account matching and duplicate checking enabled. A booking is automatically paid and queued only when Thunder returns a successful verification, a non-duplicate transaction reference, the exact expected amount, and a matched registered recipient account (when recipient matching is enabled).
+
+Important implementation details:
+
+- `matchedAccount` is an account object, not a boolean. The Worker checks the returned object and its `bankNumber`.
+- Uploads are limited to 4 MB and checked against PNG/JPEG file signatures.
+- D1 `slip_fingerprints` stores a unique SHA-256 per uploaded image and a unique provider transaction reference, preventing the same image or bank transaction from being credited to another booking.
+- Thunder's `isDuplicate` response is terminal for that upload: the payment is marked `DUPLICATE`, no queue ticket is created, and the customer can submit a different slip while the booking deadline remains open.
+- Amount mismatch, invalid/unverifiable slips and unmatched registered recipient accounts are rejected without issuing a queue ticket.
+- Network failures or Thunder quota/service failures are marked `FAILED`, never treated as paid, and the customer can retry the same image after the verification service becomes available.
+- Customers can see the reason in tracking and upload a replacement slip from the tracking page. Admin payment records display the rejection reason.
+- The D1 migration `0005_slip_fingerprints.sql` creates the persistent anti-replay registry.
