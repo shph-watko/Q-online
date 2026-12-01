@@ -454,7 +454,8 @@ async function adminRoute(r,env,url,path,method){
  if(path==="/api/admin/dashboard"&&method==="GET"){
   const todayDate=new Date(Date.now()+7*60*60*1000).toISOString().slice(0,10);
   const requestedDate=url.searchParams.get("date")||todayDate;
-  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(requestedDate))throw err("รูปแบบวันที่ไม่ถูกต้อง",400);
+  const dateParts=requestedDate.split("-");
+  if(dateParts.length!==3||dateParts[0].length!==4||dateParts[1].length!==2||dateParts[2].length!==2||!dateParts.every(part=>part.split("").every(char=>char>="0"&&char<="9")))throw err("รูปแบบวันที่ไม่ถูกต้อง",400);
   const utcMidnight=Date.parse(requestedDate+"T00:00:00.000Z");
   if(!Number.isFinite(utcMidnight)||new Date(utcMidnight).toISOString().slice(0,10)!==requestedDate)throw err("รูปแบบวันที่ไม่ถูกต้อง",400);
   if(requestedDate>todayDate)throw err("ไม่สามารถดูข้อมูลวันที่ในอนาคตได้",400);
