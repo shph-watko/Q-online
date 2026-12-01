@@ -327,7 +327,7 @@ async function publicRoute(r,env,url,path,method){
  }
  return null;
 }
-export default {async fetch(r,env){
+export default {async scheduled(event,env,ctx){ctx.waitUntil(expirePendingBookings(env).catch(e=>console.error("payment expiry cron",e)));},async fetch(r,env){
  const u=new URL(r.url),p=u.pathname,m=r.method;
  try{
   if(m==="OPTIONS")return new Response(null,{status:204,headers:{"Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,OPTIONS","Access-Control-Allow-Headers":"Content-Type","Access-Control-Max-Age":"86400"}});
