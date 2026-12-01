@@ -2,6 +2,7 @@ const j=(d,s=200,h={})=>new Response(JSON.stringify(d),{status:s,headers:{"conte
 const t=(d,s=200,h={})=>new Response(d,{status:s,headers:{"content-type":"text/plain; charset=utf-8",...h}});
 const id=p=>p+"_"+crypto.randomUUID().replaceAll("-","");
 const now=()=>new Date().toISOString();
+const deadlineFromCreatedAt=value=>{if(!value)return null;const raw=String(value);const date=new Date(raw.includes("T")?raw:raw.replace(" ","T")+"Z");return Number.isNaN(date.getTime())?null:new Date(date.getTime()+10*60*1000).toISOString();};
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/g,"");
 const sha=async s=>b64(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)));
 const cookie=(r,n)=>((r.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(n+"="))||"").slice(n.length+1);
@@ -82,7 +83,7 @@ function bookingDisplayStatus(booking,queue){
 async function createBooking(r,env){
  const x=await r.json();for(const k of ["serviceId","sessionId","displayName"])if(!String(x[k]||"").trim())throw err("กรุณากรอกข้อมูลที่จำเป็นให้ครบ");
  const idem=String(x.idempotencyKey||"").slice(0,100);
- if(idem){const old=await env.DB.prepare("SELECT b.booking_no,b.public_token,b.price_satang,b.service_name_snapshot,p.expires_at,p.created_at AS payment_created_at FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id WHERE b.idempotency_key=?").bind(idem).first();if(old)return {bookingNo:old.booking_no,publicToken:old.public_token,amountSatang:old.price_satang,serviceName:old.service_name_snapshot,isFree:Number(old.price_satang)===0,paymentExpiresAt:old.expires_at||(old.payment_created_at?new Date(old.payment_created_at.replace(" ","T")+"Z").getTime()+10*60*1000:null),reused:true};}
+ if(idem){const old=await env.DB.prepare("SELECT b.booking_no,b.public_token,b.price_satang,b.service_name_snapshot,p.expires_at,p.created_at AS payment_created_at FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id WHERE b.idempotency_key=?").bind(idem).first();if(old)return {bookingNo:old.booking_no,publicToken:old.public_token,amountSatang:old.price_satang,serviceName:old.service_name_snapshot,isFree:Number(old.price_satang)===0,paymentExpiresAt:old.expires_at||deadlineFromCreatedAt(old.payment_created_at),reused:true};}
  const s=await env.DB.prepare("SELECT * FROM services WHERE id=? AND is_active=1").bind(x.serviceId).first();if(!s)throw err("ไม่พบบริการหรือบริการปิดรับจองแล้ว",404);
  const live=await env.DB.prepare("SELECT * FROM live_sessions WHERE id=? AND booking_open=1 AND status IN('OPEN','LIVE')").bind(x.sessionId).first();if(!live)throw err("รอบให้บริการนี้ปิดรับจองแล้ว",409);
  if(live.booking_closes_at&&new Date(live.booking_closes_at).getTime()<Date.now())throw err("รอบนี้หมดเวลารับจองแล้ว",409);
@@ -331,7 +332,7 @@ async function publicRoute(r,env,url,path,method){
   const q=await env.DB.prepare("SELECT ticket_no,status,queue_sequence,called_at,started_at,completed_at FROM queue_tickets WHERE booking_id=?").bind(b.id).first();
   let ahead=0,duration=10;if(q){const a=await env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE live_session_id=? AND status IN('WAITING','CALLED','IN_PROGRESS') AND queue_sequence<?").bind(b.live_session_id,q.queue_sequence).first();ahead=Number(a?.n||0);const sv=await env.DB.prepare("SELECT duration_minutes FROM services WHERE id=(SELECT service_id FROM bookings WHERE id=?)").bind(b.id).first();duration=Number(sv?.duration_minutes||10);}
   const awaitingPayment=Boolean(p&&["PENDING_PAYMENT","VERIFYING"].includes(b.status)&&p.status!=="PAID");
-  const paymentExpiresAt=p?.expires_at||(p?.created_at?new Date(p.created_at.replace(" ","T")+"Z").toISOString():null);
+  const paymentExpiresAt=p?.expires_at||deadlineFromCreatedAt(p?.created_at);
   return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,displayStatus:bookingDisplayStatus(b,q),statusKind:b.status==="EXPIRED"?"expired":awaitingPayment?"payment":q?.status==="COMPLETED"?"completed":"queue",awaitingPayment,paymentExpiresAt:awaitingPayment?paymentExpiresAt:null,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
  }
  return null;
