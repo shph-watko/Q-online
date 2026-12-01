@@ -265,7 +265,13 @@ async function adminRoute(r,env,url,path,method){
   if(values.session_timeout_minutes!==undefined&&(Number(values.session_timeout_minutes)<5||Number(values.session_timeout_minutes)>10080))throw err("เวลา Session ต้องอยู่ระหว่าง 5 ถึง 10080 นาที");
   if(values.booking_expiry_minutes!==undefined&&(Number(values.booking_expiry_minutes)<1||Number(values.booking_expiry_minutes)>1440))throw err("เวลาหมดอายุการจองต้องอยู่ระหว่าง 1 ถึง 1440 นาที");
   for(const [key,value] of Object.entries(values))if(String(value??"").length>3000)throw err("ข้อมูลตั้งค่าบางรายการยาวเกินกำหนด");
-  await saveSettingValues(env,values);await audit(env,actor.actor,"SETTINGS_UPDATED","settings",null,{keys:Object.keys(values)});
+  const recipientChanged=Object.prototype.hasOwnProperty.call(values,"promptpay_ewallet_id")||Object.prototype.hasOwnProperty.call(values,"promptpay_msisdn");
+  if(recipientChanged){
+   const stale=await env.DB.prepare("SELECT p.id,p.qr_image_object_key FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE b.status IN('PENDING_PAYMENT','VERIFYING') AND p.status IN('PENDING','VERIFYING') AND p.qr_image_object_key IS NOT NULL").all();
+   for(const row of stale.results||[])if(row.qr_image_object_key)await env.ASSETS.delete(row.qr_image_object_key).catch(()=>{});
+   await env.DB.prepare("UPDATE payments SET qr_payload=NULL,qr_image_object_key=NULL,qr_expires_at=NULL WHERE id IN (SELECT p.id FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE b.status IN('PENDING_PAYMENT','VERIFYING') AND p.status IN('PENDING','VERIFYING'))").run();
+  }
+  await saveSettingValues(env,values);await audit(env,actor.actor,"SETTINGS_UPDATED","settings",null,{keys:Object.keys(values),paymentRecipientChanged:recipientChanged});
   return j({success:true,updated:Object.keys(values).length});
  }
  if(path==="/api/admin/settings/change-password"&&method==="POST"){
