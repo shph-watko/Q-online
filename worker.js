@@ -72,14 +72,18 @@ async function createBooking(r,env){
  return {bookingNo,publicToken,amountSatang:price,serviceName:s.name,isFree:price===0,ticketNo,paymentExpiresAt};
 }
 async function makeQr(env,no,token){
- const b=await env.DB.prepare("SELECT * FROM bookings WHERE booking_no=? AND public_token=?").bind(no,token).first();if(!b)throw err("ไม่พบรายการจอง",404);
+ const first=await env.DB.prepare("SELECT * FROM bookings WHERE booking_no=? AND public_token=?").bind(no,token).first();if(!first)throw err("ไม่พบรายการจอง",404);
+ await expirePendingBookings(env,first.id);
+ const b=await env.DB.prepare("SELECT * FROM bookings WHERE id=?").bind(first.id).first();
+ if(b.status==="EXPIRED")throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);
  if(Number(b.price_satang)===0)throw err("รายการนี้เป็นบริการฟรี",409);
  const p=await env.DB.prepare("SELECT * FROM payments WHERE booking_id=?").bind(b.id).first();if(!p)throw err("ไม่พบรายการชำระเงิน",404);
  if(p.status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
+ if(p.expires_at&&new Date(p.expires_at).getTime()<=Date.now()){await expirePendingBookings(env,b.id);throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);}
  if(!env.THUNDER_API_KEY||!env.THUNDER_PROMPTPAY_MSISDN)throw err("ระบบสร้าง QR ยังไม่ได้ตั้งค่า Thunder API Key และ PromptPay ID",503);
  const res=await fetch("https://api.thunder.in.th/v1/qr/generate",{method:"POST",headers:{"Authorization":"Bearer "+env.THUNDER_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({type:"PROMPTPAY",msisdn:env.THUNDER_PROMPTPAY_MSISDN,amount:baht(p.amount_satang)})});
  const data=await res.json().catch(()=>({}));if(!res.ok||data.status!==200||!data.data?.image||!data.data?.payload)throw err(data.message||"Thunder ไม่สามารถสร้าง QR Code ได้",502);
- const expires=new Date(Date.now()+Math.max(3,Number(env.PAYMENT_QR_TTL_MINUTES||10))*60000).toISOString();
+ const expires=p.expires_at||new Date(new Date(p.created_at).getTime()+10*60*1000).toISOString();
  const mime=data.data.mime||"image/png";
  const imageBytes=Uint8Array.from(atob(data.data.image),c=>c.charCodeAt(0));
  const qrKey="private/payment-qr/"+b.booking_no+"/"+id("qr");
