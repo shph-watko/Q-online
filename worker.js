@@ -152,8 +152,19 @@ async function makeQr(env,no,token){
  if(Number(b.price_satang)===0)throw err("รายการนี้เป็นบริการฟรี",409);
  const p=await env.DB.prepare("SELECT * FROM payments WHERE booking_id=?").bind(b.id).first();if(!p)throw err("ไม่พบรายการชำระเงิน",404);
  if(p.status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
+ if(p.status==="VERIFYING")throw err("ระบบกำลังตรวจสอบการชำระเงิน กรุณารอผลตรวจสอบ",409);
  if(p.expires_at&&new Date(p.expires_at).getTime()<=Date.now()){await expirePendingBookings(env,b.id);throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);}
- const cfg=await readSettings(env),promptpay=env.THUNDER_PROMPTPAY_MSISDN||cfg.promptpay_msisdn;
+ const cfg=await readSettings(env);
+ const existingExpiry=p.qr_expires_at||p.expires_at;
+ if(p.qr_image_object_key&&existingExpiry&&new Date(existingExpiry).getTime()>Date.now()){
+  const savedQr=await env.ASSETS.get(p.qr_image_object_key);
+  if(savedQr){
+   const mime=savedQr.httpMetadata?.contentType||"image/png",bytes=new Uint8Array(await savedQr.arrayBuffer());
+   let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+8192,bytes.length)));
+   return {qrImage:"data:"+mime+";base64,"+btoa(binary),expiresAt:existingExpiry,amountSatang:p.amount_satang,mimeType:mime,reused:true};
+  }
+ }
+ const promptpay=env.THUNDER_PROMPTPAY_MSISDN||cfg.promptpay_msisdn;
  if(!env.THUNDER_API_KEY||!promptpay)throw err("ระบบสร้าง QR ยังไม่ได้ตั้งค่า Thunder API Key และ PromptPay ID",503);
  const res=await fetch("https://api.thunder.in.th/v1/qr/generate",{method:"POST",headers:{"Authorization":"Bearer "+env.THUNDER_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({type:"PROMPTPAY",msisdn:promptpay,amount:baht(p.amount_satang)})});
  const data=await res.json().catch(()=>({}));if(!res.ok||data.status!==200||!data.data?.image||!data.data?.payload)throw err(data.message||"Thunder ไม่สามารถสร้าง QR Code ได้",502);
@@ -163,7 +174,7 @@ async function makeQr(env,no,token){
  const qrKey="private/payment-qr/"+b.booking_no+"/"+id("qr");
  await env.ASSETS.put(qrKey,imageBytes,{httpMetadata:{contentType:mime},customMetadata:{bookingNo:b.booking_no,paymentId:p.id}});
  await env.DB.prepare("UPDATE payments SET qr_payload=?,qr_image_object_key=?,qr_expires_at=?,status='PENDING' WHERE id=?").bind(data.data.payload,qrKey,qrExpiresAt,p.id).run();
- return {qrImage:"data:"+mime+";base64,"+data.data.image,expiresAt:qrExpiresAt,amountSatang:p.amount_satang};
+ return {qrImage:"data:"+mime+";base64,"+data.data.image,expiresAt:qrExpiresAt,amountSatang:p.amount_satang,mimeType:mime,reused:false};
 }
 async function verifySlip(r,env,no){
  const form=await r.formData(),token=String(form.get("token")||""),file=form.get("slip");
@@ -459,7 +470,7 @@ async function publicRoute(r,env,url,path,method){
   const token=url.searchParams.get("token")||"",first=await env.DB.prepare("SELECT id FROM bookings WHERE booking_no=? AND public_token=?").bind(tr[1],token).first();if(!first)throw err("ไม่พบรายการจองหรือ Token ไม่ถูกต้อง",404);
   await expirePendingBookings(env,first.id);
   const b=await env.DB.prepare("SELECT id,booking_no,service_name_snapshot,status,live_session_id,public_token FROM bookings WHERE id=?").bind(first.id).first();
-  const p=await env.DB.prepare("SELECT status,expires_at,created_at FROM payments WHERE booking_id=?").bind(b.id).first();
+  const p=await env.DB.prepare("SELECT status,amount_satang,expires_at,qr_expires_at,qr_image_object_key,created_at FROM payments WHERE booking_id=?").bind(b.id).first();
   const q=await env.DB.prepare("SELECT ticket_no,status,queue_sequence,called_at,started_at,completed_at FROM queue_tickets WHERE booking_id=?").bind(b.id).first();
   const queueConfig=await readSettings(env);
   const duration=Math.max(1,Number(queueConfig.avg_minutes_per_queue)||10);
@@ -469,8 +480,9 @@ async function publicRoute(r,env,url,path,method){
    ahead=Number(a?.n||0);
   }
   const awaitingPayment=Boolean(p&&["PENDING_PAYMENT","VERIFYING"].includes(b.status)&&p.status!=="PAID");
+  const canPay=Boolean(awaitingPayment&&p.status!=="VERIFYING");
   const paymentExpiresAt=p?.expires_at||deadlineFromCreatedAt(p?.created_at);
-  return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,displayStatus:bookingDisplayStatus(b,q),statusKind:b.status==="EXPIRED"?"expired":awaitingPayment?"payment":q?.status==="COMPLETED"?"completed":"queue",awaitingPayment,paymentExpiresAt:awaitingPayment?paymentExpiresAt:null,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
+  return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,displayStatus:bookingDisplayStatus(b,q),statusKind:b.status==="EXPIRED"?"expired":awaitingPayment?"payment":q?.status==="COMPLETED"?"completed":"queue",awaitingPayment,canPay,amountSatang:p?.amount_satang||0,paymentExpiresAt:awaitingPayment?paymentExpiresAt:null,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
  }
  return null;
 }
