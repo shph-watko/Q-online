@@ -409,3 +409,20 @@ body.cards-image-first .card-body{padding-top:14px}
 .setting-upload-controls{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}
 .btn-delete-banner{display:inline-flex;align-items:center;gap:7px}
 .btn-delete-banner svg{width:15px;height:15px}
+
+/* Daily dashboard and historical date selector */
+.overview-datebar{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-bottom:15px}
+.overview-date-copy{display:flex;flex-direction:column;gap:4px;min-width:0}
+.overview-date-copy strong{font-size:15px;color:var(--ink)}
+.overview-date-copy span{font-size:12px;color:var(--muted);line-height:1.45}
+.overview-date-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.overview-date-controls label{font-size:12px;color:var(--muted);white-space:nowrap}
+.overview-date-controls input{min-height:42px;border:1px solid var(--line);border-radius:11px;padding:8px 10px;background:#fff;color:var(--ink);font:inherit}
+.overview-date-controls .btn{min-height:42px}
+.overview-date-controls .btn:disabled{opacity:.55;cursor:default}
+@media(max-width:640px){
+ .overview-datebar{align-items:flex-start;flex-direction:column;padding:14px;gap:12px}
+ .overview-date-controls{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:7px}
+ .overview-date-controls input{width:100%;min-width:0;box-sizing:border-box}
+ .overview-date-controls .btn{padding:8px 11px}
+}
