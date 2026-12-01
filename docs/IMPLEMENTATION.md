@@ -79,3 +79,13 @@ Admin (requires HttpOnly session cookie):
 - Queue operations should undergo concurrency/load testing before a high-volume launch.
 - Private payment slips are stored in R2 and returned only through an authenticated admin route.
 - Use a secure, unique administrator passcode and change it if it is ever shared.
+
+
+## Service cover images
+
+- Admin creates or edits a service and selects a JPG, PNG, or WebP cover image (maximum 5 MB).
+- Worker validates MIME type and file signature, then stores the image in the existing private R2 bucket under a public service-image prefix.
+- D1 `services.thumbnail_object_key` stores the R2 object key.
+- Public image delivery uses `GET /api/media/services/:serviceId`; the object key itself is not exposed to customers.
+- Customer service cards and the booking service selector show the selected service cover.
+- Replacing a cover removes the previous service cover object after the new upload is stored.
