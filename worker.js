@@ -198,28 +198,25 @@ async function verifySlip(r,env,no){
 }
 async function adminRoute(r,env,url,path,method){
  if(path==="/api/admin/login"&&method==="POST"){
-  const ip=await sha(r.headers.get("CF-Connecting-IP")||"unknown");
-  const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE ip_hash=? AND succeeded=0 AND attempted_at>datetime('now','-15 minutes')").bind(ip).first();
-  if(Number(count?.n||0)>=8)throw err("พยายามเข้าสู่ระบบหลายครั้ง กรุณารอ 15 นาที",429);
-  const x=await r.json();
-  const provided=String(x.password||"");
+  const cfg=await readSettings(env),ip=await sha(r.headers.get("CF-Connecting-IP")||"unknown");
+  const lockout=Math.min(1440,Math.max(1,Number(cfg.login_lockout_minutes)||15)),limit=Math.min(100,Math.max(1,Number(cfg.max_login_attempts)||8));
+  const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE ip_hash=? AND succeeded=0 AND attempted_at>datetime('now','-' || ? || ' minutes')").bind(ip,lockout).first();
+  if(Number(count?.n||0)>=limit)throw err("พยายามเข้าสู่ระบบหลายครั้ง กรุณารอ "+lockout+" นาที",429);
+  const x=await r.json(),provided=String(x.password||"");
+  const row=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key='admin_password_hash'").first();
+  const storedHash=row?.setting_value||"",storedIterations=Number(storedHash.split("$")[1]||0);
   let ok=false;
-  if(env.ADMIN_PASSWORD){
-   const a=new TextEncoder().encode(provided),b=new TextEncoder().encode(env.ADMIN_PASSWORD);
-   let diff=a.length^b.length;
-   for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a[i]||0)^(b[i]||0);
-   ok=diff===0;
-  }else{
-   const row=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key='admin_password_hash'").first();
-   const passwordHash=env.ADMIN_PASSWORD_HASH||row?.setting_value||"";
-   const iterations=Number(passwordHash.split("$")[1]||0);
-   if(passwordHash&&iterations>100000)throw err("รหัสเดิมยังเป็น Hash รุ่นเก่า กรุณาตั้ง Secret ADMIN_PASSWORD โดยใส่รหัสผ่านจริงตามคู่มือ",503);
-   ok=await pwOk(provided,passwordHash);
+  if(storedHash.startsWith("pbkdf2$")&&storedIterations>0&&storedIterations<=100000)ok=await pwOk(provided,storedHash);
+  else if(env.ADMIN_PASSWORD)ok=equalSecret(provided,env.ADMIN_PASSWORD);
+  else {
+   const fallback=env.ADMIN_PASSWORD_HASH||"",fallbackIterations=Number(fallback.split("$")[1]||0);
+   if(fallbackIterations>100000)throw err("รหัสเดิมใช้ค่า PBKDF2 ที่ Cloudflare ไม่รองรับ กรุณาตั้งค่าใหม่ผ่านหน้าการตั้งค่า",503);
+   ok=await pwOk(provided,fallback);
   }
   await env.DB.prepare("INSERT INTO auth_attempts(id,ip_hash,succeeded,attempted_at) VALUES(?,?,?,?)").bind(id("attempt"),ip,ok?1:0,now()).run();
   if(!ok)throw err("รหัสเข้าใช้งานไม่ถูกต้อง",401);
-  const token=b64(crypto.getRandomValues(new Uint8Array(32))),session=id("sess");
-  await env.DB.prepare("INSERT INTO admin_sessions(id,token_hash,expires_at,created_at) VALUES(?,?,?,?)").bind(session,await sha(token),new Date(Date.now()+43200000).toISOString(),now()).run();
+  const sessionMinutes=Math.min(10080,Math.max(5,Number(cfg.session_timeout_minutes)||720)),token=b64(crypto.getRandomValues(new Uint8Array(32))),session=id("sess");
+  await env.DB.prepare("INSERT INTO admin_sessions(id,token_hash,expires_at,created_at,user_agent,ip_hash) VALUES(?,?,?,?,?,?)").bind(session,await sha(token),new Date(Date.now()+sessionMinutes*60000).toISOString(),now(),String(r.headers.get("User-Agent")||"").slice(0,255),ip).run();
   await audit(env,"admin","ADMIN_LOGIN","session",session);
   return j({success:true},200,{"set-cookie":setCookie(token)});
  }
@@ -229,6 +226,72 @@ async function adminRoute(r,env,url,path,method){
  }
  const actor=await needAdmin(r,env);
  if(path==="/api/admin/me"&&method==="GET")return j({authenticated:true});
+ if(path==="/api/admin/settings"&&method==="GET"){
+  const settings=await readSettings(env);
+  return j({settings,secretStatus:{adminPassword:!!env.ADMIN_PASSWORD,thunderApiKey:!!env.THUNDER_API_KEY,promptpay:!!env.THUNDER_PROMPTPAY_MSISDN||!!settings.promptpay_msisdn}});
+ }
+ if(path==="/api/admin/settings"&&method==="PUT"){
+  const x=await r.json(),values={};
+  for(const key of SETTING_KEYS)if(Object.prototype.hasOwnProperty.call(x,key))values[key]=x[key];
+  if(values.primary_color&&!/^#[0-9a-fA-F]{6}$/.test(values.primary_color))throw err("สีหลักต้องอยู่ในรูปแบบ #RRGGBB");
+  if(values.secondary_color&&!/^#[0-9a-fA-F]{6}$/.test(values.secondary_color))throw err("สีรองต้องอยู่ในรูปแบบ #RRGGBB");
+  if(values.payment_fee_percent!==undefined&&(Number(values.payment_fee_percent)<0||Number(values.payment_fee_percent)>100))throw err("ค่าธรรมเนียมต้องอยู่ระหว่าง 0 ถึง 100");
+  if(values.session_timeout_minutes!==undefined&&(Number(values.session_timeout_minutes)<5||Number(values.session_timeout_minutes)>10080))throw err("เวลา Session ต้องอยู่ระหว่าง 5 ถึง 10080 นาที");
+  if(values.booking_expiry_minutes!==undefined&&(Number(values.booking_expiry_minutes)<1||Number(values.booking_expiry_minutes)>1440))throw err("เวลาหมดอายุการจองต้องอยู่ระหว่าง 1 ถึง 1440 นาที");
+  for(const [key,value] of Object.entries(values))if(String(value??"").length>3000)throw err("ข้อมูลตั้งค่าบางรายการยาวเกินกำหนด");
+  await saveSettingValues(env,values);await audit(env,actor.actor,"SETTINGS_UPDATED","settings",null,{keys:Object.keys(values)});
+  return j({success:true,updated:Object.keys(values).length});
+ }
+ if(path==="/api/admin/settings/change-password"&&method==="POST"){
+  const x=await r.json(),current=String(x.currentPassword||""),next=String(x.newPassword||""),confirm=String(x.confirmPassword||"");
+  if(next.length<8)throw err("รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร");
+  if(next!==confirm)throw err("รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน");
+  const row=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key='admin_password_hash'").first();
+  const stored=row?.setting_value||"",iterations=Number(stored.split("$")[1]||0);let valid=false;
+  if(stored.startsWith("pbkdf2$")&&iterations>0&&iterations<=100000)valid=await pwOk(current,stored);
+  else if(env.ADMIN_PASSWORD)valid=equalSecret(current,env.ADMIN_PASSWORD);
+  else if(env.ADMIN_PASSWORD_HASH){const n=Number(env.ADMIN_PASSWORD_HASH.split("$")[1]||0);if(n>0&&n<=100000)valid=await pwOk(current,env.ADMIN_PASSWORD_HASH);}
+  if(!valid)throw err("รหัสผ่านปัจจุบันไม่ถูกต้อง",401);
+  const hash=await hashPassword(next);
+  await env.DB.prepare("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES('admin_password_hash',?,?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_at=excluded.updated_at").bind(hash,now()).run();
+  await audit(env,actor.actor,"ADMIN_PASSWORD_CHANGED","admin",actor.id);
+  return j({success:true,message:"เปลี่ยนรหัสผ่านแล้ว"});
+ }
+ if(path==="/api/admin/settings/sessions"&&method==="GET"){
+  const list=await env.DB.prepare("SELECT id,created_at,last_seen_at,expires_at,user_agent,CASE WHEN id=? THEN 1 ELSE 0 END AS current_session FROM admin_sessions WHERE expires_at>? ORDER BY last_seen_at DESC,created_at DESC").bind(actor.id,now()).all();
+  return j({sessions:list.results||[]});
+ }
+ const revokeSession=path.match(/^\/api\/admin\/settings\/sessions\/([^/]+)$/);
+ if(revokeSession&&method==="DELETE"){
+  await env.DB.prepare("DELETE FROM admin_sessions WHERE id=?").bind(revokeSession[1]).run();
+  await audit(env,actor.actor,"ADMIN_SESSION_REVOKED","session",revokeSession[1]);return j({success:true});
+ }
+ if(path==="/api/admin/settings/logout-all"&&method==="POST"){
+  const result=await env.DB.prepare("DELETE FROM admin_sessions").run();
+  await audit(env,actor.actor,"ADMIN_ALL_SESSIONS_REVOKED","session",null,{count:result.meta?.changes||0});
+  return j({success:true,count:result.meta?.changes||0},200,{"set-cookie":delCookie});
+ }
+ if(path==="/api/admin/settings/login-history"&&method==="GET"){
+  const rows=await env.DB.prepare("SELECT id,succeeded,attempted_at FROM auth_attempts ORDER BY attempted_at DESC LIMIT 100").all();
+  return j({history:rows.results||[]});
+ }
+ const settingsMedia=path.match(/^\/api\/admin\/settings\/media\/(logo|favicon|banner)$/);
+ if(settingsMedia&&method==="POST"){
+  const form=await r.formData(),file=form.get("file");if(!file||typeof file.arrayBuffer!=="function")throw err("กรุณาเลือกไฟล์ภาพ");
+  const limit=settingsMedia[1]==="favicon"?1024*1024:5*1024*1024;if(file.size<1||file.size>limit)throw err("ขนาดไฟล์ไม่ถูกต้อง");
+  const extMap={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/x-icon":"ico","image/vnd.microsoft.icon":"ico"},ext=extMap[file.type];if(!ext)throw err("รองรับ JPG, PNG, WebP และ ICO");
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  const valid=(file.type==="image/jpeg"&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)||(file.type==="image/png"&&bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71)||(file.type==="image/webp"&&String.fromCharCode(...bytes.slice(8,12))==="WEBP")||((file.type==="image/x-icon"||file.type==="image/vnd.microsoft.icon")&&bytes[0]===0&&bytes[1]===0&&bytes[2]===1&&bytes[3]===0);
+  if(!valid)throw err("ตรวจสอบเนื้อหาไฟล์ภาพไม่ผ่าน");
+  const type=settingsMedia[1],key="public/settings/"+type+"/"+id(type)+"."+ext,settingKey=type+"_object_key";
+  await env.ASSETS.put(key,bytes,{httpMetadata:{contentType:file.type},customMetadata:{assetType:type,uploadedBy:actor.actor}});
+  const old=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key=?").bind(settingKey).first();
+  await env.DB.prepare("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES(?,?,?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_at=excluded.updated_at").bind(settingKey,key,now()).run();
+  if(old?.setting_value?.startsWith("public/settings/"+type+"/"))await env.ASSETS.delete(old.setting_value).catch(()=>{});
+  await audit(env,actor.actor,"SETTINGS_MEDIA_UPDATED","settings",type,{size:file.size,type:file.type});
+  return j({success:true,url:"/api/media/settings/"+type});
+ }
+
  if(path==="/api/admin/dashboard"&&method==="GET"){
   const [a,b,c,d,e]=await Promise.all([
    env.DB.prepare("SELECT COUNT(*) n FROM bookings WHERE date(created_at)=date('now')").first(),
@@ -346,6 +409,17 @@ async function adminRoute(r,env,url,path,method){
  throw err("ไม่พบ API หลังบ้าน",404);
 }
 async function publicRoute(r,env,url,path,method){
+ const mediaSetting=path.match(/^\/api\/media\/settings\/(logo|favicon|banner)$/);
+ if(mediaSetting&&method==="GET"){
+  const row=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key=?").bind(mediaSetting[1]+"_object_key").first();
+  if(!row?.setting_value)return t("Not Found",404);
+  const obj=await env.ASSETS.get(row.setting_value);if(!obj)return t("Not Found",404);
+  return new Response(obj.body,{headers:{"content-type":obj.httpMetadata?.contentType||"application/octet-stream","cache-control":"public, max-age=3600","x-content-type-options":"nosniff","content-disposition":"inline"}});
+ }
+ if(path==="/api/storefront-config"&&method==="GET"){
+  const v=await readSettings(env);
+  return j({storeName:v.store_name,description:v.store_description,phone:v.contact_phone,email:v.contact_email,tiktokUsername:v.tiktok_username,tiktokUrl:v.tiktok_url,lineUrl:v.line_oa_url,logoUrl:v.store_logo_object_key?"/api/media/settings/logo":null,faviconUrl:v.favicon_object_key?"/api/media/settings/favicon":null,bannerUrl:v.banner_object_key?"/api/media/settings/banner":null,primaryColor:v.primary_color,secondaryColor:v.secondary_color,font:v.website_font,cardStyle:v.service_card_style,showBanner:v.show_banner==="1",darkMode:v.dark_mode_enabled==="1",showHero:v.show_hero_section==="1",showSessions:v.show_sessions_section==="1",showHow:v.show_how_section==="1"});
+ }
  if(path==="/api/health"&&method==="GET")return j({ok:true,service:"q-online",timestamp:now(),database:!!env.DB,storage:!!env.ASSETS});
  const media=path.match(/^\/api\/media\/services\/([^/]+)$/);
  if(media&&method==="GET"){
