@@ -35,6 +35,8 @@
       finance:[
         ['text','payment_account_name','ชื่อบัญชีรับเงิน'],['text','payment_account_number','เลขบัญชีรับเงิน'],
         ['text','promptpay_msisdn','PromptPay ID / เบอร์พร้อมเพย์'],
+        ['text','promptpay_ewallet_id','Wallet ID (E-Wallet ID 15 หลัก)'],
+        ['hint','', 'กรอก PromptPay เบอร์โทร หรือ Wallet ID เพียงอย่างใดอย่างหนึ่ง'],
         ['number','qr_expiry_minutes','เวลาหมดอายุ QR (นาที)'],['number','payment_fee_percent','ค่าธรรมเนียม (%)'],
         ['check','verify_amount_enabled','ตรวจสอบยอดเงิน'],['check','verify_recipient_enabled','ตรวจสอบบัญชีผู้รับ'],
         ['check','verify_duplicate_enabled','ตรวจสอบสลิปซ้ำ'],['textarea','refund_policy','เงื่อนไขคืนเงิน']
@@ -57,6 +59,7 @@
     const safe=v=>esc(String(v??''));
     function field(d){
       const [type,key,label,opts]=d;
+      if(type==='hint')return '<p class="settings-field-hint">'+label+'</p>';
       if(type==='check')return '<label class="setting-check"><input data-setting="'+key+'" type="checkbox" '+(String(cfg[key])==='1'?'checked':'')+'><span>'+label+'</span></label>';
       if(type==='textarea')return '<div class="field full"><label>'+label+'</label><textarea data-setting="'+key+'" rows="3">'+safe(cfg[key])+'</textarea></div>';
       if(type==='select')return '<div class="field"><label>'+label+'</label><select data-setting="'+key+'">'+opts.map(o=>'<option value="'+o[0]+'" '+(String(cfg[key])===o[0]?'selected':'')+'>'+o[1]+'</option>').join('')+'</select></div>';
