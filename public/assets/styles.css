@@ -109,3 +109,17 @@ body.cards-image-first .card-body{padding-top:14px}
 .store-contact a{text-decoration:underline;text-decoration-color:#D6C16B;text-underline-offset:3px}
 .store-contact[hidden]{display:none}
 @media(max-width:720px){.footer-grid{gap:14px}.store-contact{grid-column:1/-1}}
+
+/* QR code shown inside customer booking tracking */
+.tracking-qr-card{margin:20px 0;padding:18px;border:1px solid #E8D98E;border-radius:17px;background:linear-gradient(155deg,#FFFCED,#F4FBFD);text-align:center}
+.tracking-qr-title{font-size:16px;font-weight:750;color:#353A3D;margin-bottom:12px}
+.tracking-qr-panel{display:flex;flex-direction:column;align-items:center;gap:10px}
+.tracking-qr-image-wrap{width:min(270px,100%);padding:10px;background:#fff;border:1px solid #E4E7E8;border-radius:15px;box-shadow:0 5px 18px rgba(20,30,36,.05)}
+.tracking-qr-image{display:block;width:100%;height:auto;aspect-ratio:1;object-fit:contain}
+.tracking-qr-amount{font-size:24px;font-weight:800;color:#7B6411;font-variant-numeric:tabular-nums}
+.tracking-qr-panel .btn{max-width:320px}
+.tracking-qr-expiry{font-size:12px;color:#747E83}
+.tracking-qr-note{margin:12px 0 0;font-size:12px;line-height:1.65;color:#747E83}
+.tracking-qr-loading,.tracking-qr-error{padding:22px 12px;color:#68737A;font-size:13px;line-height:1.6}
+.tracking-qr-error{color:#976B27}
+@media(max-width:680px){.tracking-qr-card{padding:15px 12px}.tracking-qr-image-wrap{width:min(250px,100%)}}
