@@ -144,8 +144,11 @@ async function verifySlip(r,env,no){
  await env.DB.prepare("INSERT INTO slip_verifications(id,payment_id,provider_reference,is_duplicate,amount_satang,receiver_matched,amount_matched,response_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(id("verify"),b.payment_id,ref,duplicate?1:0,Number.isFinite(Number(d.amountInSlip))?Math.round(Number(d.amountInSlip)*100):null,accountOk?1:0,amountOk?1:0,JSON.stringify(result).slice(0,12000),now()).run().catch(()=>{});
  if(paid){
    const used=await env.DB.prepare("SELECT id FROM payments WHERE provider_reference=? AND id<>?").bind(ref,b.payment_id).first();if(used)return {success:true,status:"VERIFYING",message:"พบเลขอ้างอิงธุรกรรมซ้ำ กรุณารอเจ้าหน้าที่ตรวจสอบ"};
-   await env.DB.prepare("UPDATE payments SET status='PAID',provider_reference=?,verification_result_json=?,verified_at=?,paid_at=?,receiver_matched=1,amount_matched=1,duplicate_checked=1 WHERE id=? AND status='VERIFYING'").bind(ref,JSON.stringify(result).slice(0,12000),now(),now(),b.payment_id).run();
-   await env.DB.prepare("UPDATE bookings SET status='PAID',payment_status='PAID',paid_at=?,updated_at=? WHERE id=?").bind(now(),now(),b.id).run();
+   const stamp=now();
+   const paymentUpdate=await env.DB.prepare("UPDATE payments SET status='PAID',provider_reference=?,verification_result_json=?,verified_at=?,paid_at=?,receiver_matched=1,amount_matched=1,duplicate_checked=1 WHERE id=? AND status='VERIFYING' AND (expires_at IS NULL OR julianday(expires_at)>julianday(?))").bind(ref,JSON.stringify(result).slice(0,12000),stamp,stamp,b.payment_id,stamp).run();
+   if(!Number(paymentUpdate.meta?.changes||0)){await expirePendingBookings(env,b.id);throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);}
+   const bookingUpdate=await env.DB.prepare("UPDATE bookings SET status='PAID',payment_status='PAID',paid_at=?,updated_at=? WHERE id=? AND status='VERIFYING'").bind(stamp,stamp,b.id).run();
+   if(!Number(bookingUpdate.meta?.changes||0))throw err("สถานะการจองเปลี่ยนไปแล้ว กรุณาตรวจสอบสถานะอีกครั้ง",409);
    const q=await ticket(env,{id:b.id,live_session_id:b.live_session_id,public_token:b.public_token});
    return {success:true,status:"PAID",ticketNo:q.ticket_no,message:"ตรวจสอบสลิปสำเร็จและยืนยันคิวแล้ว"};
  }
@@ -319,11 +322,12 @@ async function publicRoute(r,env,url,path,method){
   const token=url.searchParams.get("token")||"",first=await env.DB.prepare("SELECT id FROM bookings WHERE booking_no=? AND public_token=?").bind(tr[1],token).first();if(!first)throw err("ไม่พบรายการจองหรือ Token ไม่ถูกต้อง",404);
   await expirePendingBookings(env,first.id);
   const b=await env.DB.prepare("SELECT id,booking_no,service_name_snapshot,status,live_session_id,public_token FROM bookings WHERE id=?").bind(first.id).first();
-  const p=await env.DB.prepare("SELECT status,expires_at FROM payments WHERE booking_id=?").bind(b.id).first();
+  const p=await env.DB.prepare("SELECT status,expires_at,created_at FROM payments WHERE booking_id=?").bind(b.id).first();
   const q=await env.DB.prepare("SELECT ticket_no,status,queue_sequence,called_at,started_at,completed_at FROM queue_tickets WHERE booking_id=?").bind(b.id).first();
   let ahead=0,duration=10;if(q){const a=await env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE live_session_id=? AND status IN('WAITING','CALLED','IN_PROGRESS') AND queue_sequence<?").bind(b.live_session_id,q.queue_sequence).first();ahead=Number(a?.n||0);const sv=await env.DB.prepare("SELECT duration_minutes FROM services WHERE id=(SELECT service_id FROM bookings WHERE id=?)").bind(b.id).first();duration=Number(sv?.duration_minutes||10);}
   const awaitingPayment=Boolean(p&&["PENDING_PAYMENT","VERIFYING"].includes(b.status)&&p.status!=="PAID");
-  return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,displayStatus:bookingDisplayStatus(b,q),statusKind:b.status==="EXPIRED"?"expired":awaitingPayment?"payment":q?.status==="COMPLETED"?"completed":"queue",awaitingPayment,paymentExpiresAt:awaitingPayment?p.expires_at:null,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
+  const paymentExpiresAt=p?.expires_at||(p?.created_at?new Date(p.created_at.replace(" ","T")+"Z").toISOString():null);
+  return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,displayStatus:bookingDisplayStatus(b,q),statusKind:b.status==="EXPIRED"?"expired":awaitingPayment?"payment":q?.status==="COMPLETED"?"completed":"queue",awaitingPayment,paymentExpiresAt:awaitingPayment?paymentExpiresAt:null,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
  }
  return null;
 }
