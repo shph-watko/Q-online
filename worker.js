@@ -47,6 +47,38 @@ async function ticket(env,b){
  await env.DB.prepare("INSERT INTO queue_events(id,queue_ticket_id,event_type,actor,metadata_json,created_at) VALUES(?,?,?,?,?,?)").bind(id("qevt"),qid,"TICKET_CREATED","system",JSON.stringify({ticketNo:no}),now()).run();
  return {id:qid,ticket_no:no,queue_sequence:n,status:"WAITING"};
 }
+async function expirePendingBookings(env,bookingId=null){
+ const base="SELECT b.id AS booking_id,b.booking_no,p.id AS payment_id,q.id AS queue_id FROM bookings b JOIN payments p ON p.booking_id=b.id LEFT JOIN queue_tickets q ON q.booking_id=b.id AND q.status IN('WAITING','CALLED') WHERE b.status IN('PENDING_PAYMENT','VERIFYING') AND p.status IN('PENDING','VERIFYING','REJECTED') AND julianday(COALESCE(p.expires_at,datetime(p.created_at,'+10 minutes'))) <= julianday(?)";
+ const query=bookingId?env.DB.prepare(base+" AND b.id=?").bind(now(),bookingId):env.DB.prepare(base).bind(now());
+ const expired=await query.all();let count=0;
+ for(const row of expired.results||[]){
+  const stamp=now();
+  const results=await env.DB.batch([
+   env.DB.prepare("UPDATE queue_tickets SET status='CANCELLED' WHERE booking_id=? AND status IN('WAITING','CALLED') AND EXISTS(SELECT 1 FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.id=? AND b.status IN('PENDING_PAYMENT','VERIFYING') AND p.status IN('PENDING','VERIFYING','REJECTED'))").bind(row.booking_id,row.booking_id),
+   env.DB.prepare("UPDATE bookings SET status='EXPIRED',payment_status='EXPIRED',cancelled_at=?,updated_at=? WHERE id=? AND status IN('PENDING_PAYMENT','VERIFYING')").bind(stamp,stamp,row.booking_id),
+   env.DB.prepare("UPDATE payments SET status='FAILED',rejection_reason='หมดเวลาชำระเงินภายใน 10 นาที',verified_at=? WHERE id=? AND status IN('PENDING','VERIFYING','REJECTED')").bind(stamp,row.payment_id)
+  ]);
+  if(Number(results[1]?.meta?.changes||0)){
+   if(row.queue_id)await env.DB.prepare("INSERT INTO queue_events(id,queue_ticket_id,event_type,actor,metadata_json,created_at) VALUES(?,?,'PAYMENT_EXPIRED','system',?,?)").bind(id('qevt'),row.queue_id,JSON.stringify({reason:'PAYMENT_TIMEOUT'}),stamp).run();
+   await audit(env,'system','BOOKING_PAYMENT_EXPIRED','booking',row.booking_id,{bookingNo:row.booking_no});count++;
+  }
+ }
+ return count;
+}
+function bookingDisplayStatus(booking,queue){
+ if(booking.status==='EXPIRED')return 'หมดเวลาชำระเงิน — รายการถูกยกเลิก';
+ if(booking.status==='CANCELLED')return 'ยกเลิกการจอง';
+ if(booking.status==='COMPLETED'||queue?.status==='COMPLETED')return 'ให้บริการเสร็จสิ้น';
+ if(booking.status==='VERIFYING')return 'กำลังตรวจสอบการชำระเงิน';
+ if(booking.status==='PENDING_PAYMENT')return 'รอชำระเงิน';
+ if(queue?.status==='WAITING')return 'รอเรียกคิว';
+ if(queue?.status==='CALLED')return 'กำลังเรียกคิว';
+ if(queue?.status==='IN_PROGRESS')return 'กำลังให้บริการ';
+ if(queue?.status==='SKIPPED')return 'ข้ามคิว';
+ if(queue?.status==='NO_SHOW')return 'ไม่มาตามเวลาที่เรียก';
+ if(booking.status==='PAID')return 'ยืนยันการจองแล้ว';
+ return 'กำลังดำเนินการ';
+}
 async function createBooking(r,env){
  const x=await r.json();for(const k of ["serviceId","sessionId","displayName"])if(!String(x[k]||"").trim())throw err("กรุณากรอกข้อมูลที่จำเป็นให้ครบ");
  const idem=String(x.idempotencyKey||"").slice(0,100);
@@ -97,7 +129,7 @@ async function verifySlip(r,env,no){
  if(file.size>5*1024*1024)throw err("ไฟล์สลิปต้องมีขนาดไม่เกิน 5 MB");
  if(!["image/png","image/jpeg"].includes(file.type))throw err("รองรับเฉพาะไฟล์ PNG และ JPG");
  const b=await env.DB.prepare("SELECT b.*,p.id AS payment_id,p.amount_satang,p.status AS pay_status FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.booking_no=? AND b.public_token=?").bind(no,token).first();
- if(!b)throw err("ไม่พบรายการจอง",404);if(b.pay_status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
+ if(!b)throw err("ไม่พบรายการจอง",404);await expirePendingBookings(env,b.id);const refreshed=await env.DB.prepare("SELECT b.status,p.status AS pay_status,p.expires_at FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.id=?").bind(b.id).first();if(refreshed?.status==="EXPIRED"||(refreshed?.expires_at&&new Date(refreshed.expires_at).getTime()<=Date.now()))throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);if(b.pay_status==="PAID"||refreshed?.pay_status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
  const bytes=await file.arrayBuffer(),digest=await crypto.subtle.digest("SHA-256",bytes),hash=Array.from(new Uint8Array(digest)).map(v=>v.toString(16).padStart(2,"0")).join("");
  const key="private/payment-slips/"+b.booking_no+"/"+id("slip");
  await env.ASSETS.put(key,bytes,{httpMetadata:{contentType:file.type},customMetadata:{bookingNo:b.booking_no,sha256:hash}});
