@@ -457,7 +457,7 @@ async function adminRoute(r,env,url,path,method){
  }
  if(path==="/api/admin/queue"&&method==="GET"){
   const [q,s]=await Promise.all([
-   env.DB.prepare("SELECT q.*,b.price_satang,b.question,b.service_name_snapshot,c.display_name,c.tiktok_username FROM queue_tickets q JOIN bookings b ON b.id=q.booking_id JOIN customers c ON c.id=b.customer_id ORDER BY CASE q.status WHEN 'IN_PROGRESS' THEN 0 WHEN 'CALLED' THEN 1 WHEN 'WAITING' THEN 2 ELSE 3 END,q.queue_sequence DESC LIMIT 300").all(),
+   env.DB.prepare("SELECT q.*,b.booking_no,b.price_satang,b.question,b.allow_live_reading,b.service_name_snapshot,c.display_name,c.tiktok_username,s.description AS service_description,s.duration_minutes AS service_duration_minutes FROM queue_tickets q JOIN bookings b ON b.id=q.booking_id JOIN customers c ON c.id=b.customer_id LEFT JOIN services s ON s.id=b.service_id ORDER BY CASE q.status WHEN 'IN_PROGRESS' THEN 0 WHEN 'CALLED' THEN 1 WHEN 'WAITING' THEN 2 ELSE 3 END,q.queue_sequence ASC LIMIT 300").all(),
    env.DB.prepare("SELECT id,title,status,queue_counter,max_queue FROM live_sessions ORDER BY starts_at DESC LIMIT 100").all()
   ]);return j({queue:q.results||[],sessions:s.results||[]});
  }
