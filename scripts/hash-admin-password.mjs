@@ -42,7 +42,7 @@ if (password.length < 8) {
   throw new Error("Use a passcode with at least 8 characters.");
 }
 
-const iterations = 600_000;
+const iterations = 100_000;
 const salt = randomBytes(16).toString("base64url");
 const derived = pbkdf2Sync(password, salt, iterations, 32, "sha256").toString("base64url");
 stdout.write("ADMIN_PASSWORD_HASH=pbkdf2$" + iterations + "$" + salt + "$" + derived + "\n");
