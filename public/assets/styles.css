@@ -91,3 +91,16 @@
  .settings-list-row{align-items:flex-start;flex-direction:column}
  .settings-list-row .btn{width:100%}
 }
+
+
+.store-banner{width:min(1160px,calc(100% - 40px));margin:24px auto 0;border-radius:20px;overflow:hidden;border:1px solid var(--line)}
+.store-banner img{display:block;width:100%;max-height:340px;object-fit:cover}
+body.site-dark{background:#1F2428;color:#F1F3F4;--ink:#F1F3F4;--muted:#B5BEC5;--line:#3A434A;--paper:#262D32;--soft:#242A2E}
+body.site-dark .topbar,body.site-dark .card,body.site-dark .panel,body.site-dark .info-card,body.site-dark .settings-tab,body.site-dark .modal,body.site-dark .settings-section{background:#262D32;color:#F1F3F4}
+body.site-dark .hero,body.site-dark .section,body.site-dark .footer{background:#1F2428!important;color:#F1F3F4}
+body.site-dark input,body.site-dark textarea,body.site-dark select{background:#1E2428;color:#F1F3F4;border-color:#47515A}
+body.site-dark .settings-tab.active{background:#51471F;border-color:#C6A93C;color:#F5DE87}
+body.cards-compact .service-grid{gap:12px}
+body.cards-compact .service-image{height:145px}
+body.cards-image-first .service-image{height:235px}
+body.cards-image-first .card-body{padding-top:14px}
