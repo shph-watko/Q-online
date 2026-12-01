@@ -189,7 +189,7 @@ function dashboardLogin(){app.innerHTML='<div class="admin-login"><div class="lo
   let adminCache={};
   async function renderOverview(root,requestedDate=''){
   if(window.__qOnlineDashboardMidnightTimer){
-    clearInterval(window.__qOnlineDashboardMidnightTimer);
+    clearTimeout(window.__qOnlineDashboardMidnightTimer);
     window.__qOnlineDashboardMidnightTimer=null;
   }
   const endpoint='/api/admin/dashboard'+(requestedDate?'?date='+encodeURIComponent(requestedDate):'');
@@ -218,17 +218,16 @@ function dashboardLogin(){app.innerHTML='<div class="admin-login"><div class="lo
   root.querySelector('[data-goto]').onclick=()=>adminPage('queue');
   // If today's dashboard stays open across midnight, automatically switch to the new Bangkok day.
   const watchedDate=activeDate;
-  window.__qOnlineDashboardMidnightTimer=setInterval(()=>{
-    const control=root.querySelector('#overview-date');
-    if(!control){
-      clearInterval(window.__qOnlineDashboardMidnightTimer);
-      window.__qOnlineDashboardMidnightTimer=null;
-      return;
-    }
-    if(watchedDate===d.todayDate&&bangkokCalendarDate()!==control.value){
-      renderOverview(root).catch(error=>toast(error.message,'error'));
-    }
-  },10000);
+  if(watchedDate===d.todayDate){
+    const nextBangkokMidnight=Date.parse(bangkokCalendarDate()+'T00:00:00.000Z')+24*60*60*1000-7*60*60*1000;
+    const delay=Math.max(1000,nextBangkokMidnight-Date.now()+250);
+    window.__qOnlineDashboardMidnightTimer=setTimeout(()=>{
+      const control=root.querySelector('#overview-date');
+      if(!control){window.__qOnlineDashboardMidnightTimer=null;return}
+      if(bangkokCalendarDate()!==control.value)renderOverview(root).catch(error=>toast(error.message,'error'));
+      else renderOverview(root).catch(error=>toast(error.message,'error'));
+    },delay);
+  }
 }
 function bangkokCalendarDate(){
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
