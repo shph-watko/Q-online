@@ -30,3 +30,13 @@
 .admin-service-cell img,.admin-service-placeholder{width:58px;height:42px;object-fit:cover;border-radius:8px;flex:0 0 auto;background:#FFF4C9}
 .admin-service-placeholder{display:grid;place-items:center;color:#8B762E}
 @media(max-width:680px){.cover-upload-box{grid-template-columns:1fr}.cover-preview{height:170px}.booking-service-preview>img,.booking-service-preview-placeholder{width:96px;height:72px}}
+
+
+/* Ten-minute payment deadline */
+.payment-deadline-card{margin:22px 0 18px;padding:20px 18px;border:1px solid #F0D978;border-radius:16px;background:linear-gradient(135deg,#FFF9DD,#FFFEF7);text-align:center}
+.payment-deadline-heading{font-size:13px;font-weight:650;color:#766118}
+.payment-countdown{margin:6px 0 4px;font-size:clamp(38px,9vw,54px);line-height:1.15;font-weight:800;letter-spacing:2px;font-variant-numeric:tabular-nums;color:#8B7010}
+.payment-deadline-card p,.payment-expired-note p{margin:8px 0 0;font-size:12px;line-height:1.65;color:#737B80}
+.payment-expired-note{margin:20px 0;padding:17px;border-radius:14px;border:1px solid #DDE2E4;background:#F5F7F7}
+.payment-expired-note strong{font-size:14px;color:#394148}
+@media(max-width:680px){.payment-deadline-card{padding:17px 13px}.payment-countdown{font-size:46px}}
