@@ -462,7 +462,21 @@ async function adminRoute(r,env,url,path,method){
   ]);return j({queue:q.results||[],sessions:s.results||[]});
  }
  if(path==="/api/admin/bookings"&&method==="GET"){
-  const x=await env.DB.prepare("SELECT b.*,c.display_name,c.tiktok_username,q.ticket_no,q.status AS queue_status FROM bookings b JOIN customers c ON c.id=b.customer_id LEFT JOIN queue_tickets q ON q.booking_id=b.id ORDER BY b.created_at DESC LIMIT 500").all();return j({bookings:x.results||[]});
+  const x=await env.DB.prepare("SELECT b.*,c.display_name,c.tiktok_username,q.ticket_no,q.status AS queue_status FROM bookings b JOIN customers c ON c.id=b.customer_id LEFT JOIN queue_tickets q ON q.booking_id=b.id WHERE b.deleted_at IS NULL ORDER BY b.created_at DESC LIMIT 500").all();return j({bookings:x.results||[]});
+ }
+ const bookingDelete=path.match(/^\/api\/admin\/bookings\/([^/]+)$/);
+ if(bookingDelete&&method==="DELETE"){
+  const booking=await env.DB.prepare("SELECT b.id,b.booking_no,b.status,p.id AS payment_id,p.status AS payment_status,q.id AS queue_id,q.status AS queue_status FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id LEFT JOIN queue_tickets q ON q.booking_id=b.id WHERE b.id=? AND b.deleted_at IS NULL").bind(bookingDelete[1]).first();
+  if(!booking)throw err("ไม่พบรายการจอง หรือรายการนี้ถูกลบไปแล้ว",404);
+  if(booking.queue_status==="IN_PROGRESS")throw err("ไม่สามารถลบรายการที่กำลังให้บริการได้ กรุณาจบคิวก่อน",409);
+  const stamp=now(),reason="รายการจองถูกลบโดยผู้ดูแล";
+  const statements=[];
+  if(booking.queue_id)statements.push(env.DB.prepare("UPDATE queue_tickets SET status='CANCELLED' WHERE id=? AND status IN('WAITING','CALLED')").bind(booking.queue_id));
+  if(booking.payment_id)statements.push(env.DB.prepare("UPDATE payments SET status='REJECTED',rejection_reason=?,verified_at=? WHERE id=? AND status IN('PENDING','VERIFYING')").bind(reason,stamp,booking.payment_id));
+  statements.push(env.DB.prepare("UPDATE bookings SET deleted_at=?,status=CASE WHEN status IN('PENDING_PAYMENT','VERIFYING','PAID') THEN 'CANCELLED' ELSE status END,payment_status=CASE WHEN payment_status IN('UNPAID','VERIFYING') THEN 'CANCELLED' ELSE payment_status END,cancelled_at=COALESCE(cancelled_at,?),updated_at=? WHERE id=? AND deleted_at IS NULL").bind(stamp,stamp,stamp,booking.id));
+  await env.DB.batch(statements);
+  await audit(env,actor.actor,"BOOKING_SOFT_DELETED","booking",booking.id,{bookingNo:booking.booking_no,previousStatus:booking.status,paymentStatus:booking.payment_status,queueStatus:booking.queue_status,financialRecordsPreserved:true});
+  return j({success:true,deleted:true,bookingNo:booking.booking_no,message:"ซ่อนรายการจองแล้ว โดยเก็บประวัติการชำระเงินและสลิปไว้"});
  }
  const thumbnail=path.match(/^\/api\/admin\/services\/([^/]+)\/thumbnail$/);
  if(thumbnail&&method==="POST"){
