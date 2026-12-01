@@ -170,7 +170,28 @@ async function adminRoute(r,env,url,path,method){
  if(path==="/api/admin/bookings"&&method==="GET"){
   const x=await env.DB.prepare("SELECT b.*,c.display_name,c.tiktok_username,q.ticket_no,q.status AS queue_status FROM bookings b JOIN customers c ON c.id=b.customer_id LEFT JOIN queue_tickets q ON q.booking_id=b.id ORDER BY b.created_at DESC LIMIT 500").all();return j({bookings:x.results||[]});
  }
- if(path==="/api/admin/services"&&method==="GET"){const x=await env.DB.prepare("SELECT * FROM services ORDER BY created_at DESC").all();return j({services:x.results||[]});}
+ const thumbnail=path.match(/^\/api\/admin\/services\/([^/]+)\/thumbnail$/);
+ if(thumbnail&&method==="POST"){
+  const service=await env.DB.prepare("SELECT id,thumbnail_object_key FROM services WHERE id=?").bind(thumbnail[1]).first();
+  if(!service)throw err("ไม่พบบริการ",404);
+  const form=await r.formData(),file=form.get("thumbnail");
+  if(!file||typeof file.arrayBuffer!=="function")throw err("กรุณาเลือกรูปปกบริการ");
+  if(file.size<1||file.size>5*1024*1024)throw err("รูปปกต้องมีขนาดไม่เกิน 5 MB");
+  const allowed={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"};
+  const ext=allowed[file.type];if(!ext)throw err("รองรับเฉพาะ JPG, PNG และ WebP");
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  const isJpeg=bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff;
+  const isPng=bytes.length>=8&&bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71&&bytes[4]===13&&bytes[5]===10&&bytes[6]===26&&bytes[7]===10;
+  const isWebp=bytes.length>=12&&String.fromCharCode(...bytes.slice(0,4))==="RIFF"&&String.fromCharCode(...bytes.slice(8,12))==="WEBP";
+  if(!(isJpeg||isPng||isWebp))throw err("เนื้อหาไฟล์ไม่ใช่รูปภาพที่รองรับ");
+  const key="public/services/"+service.id+"/"+id("cover")+"."+ext;
+  await env.ASSETS.put(key,bytes,{httpMetadata:{contentType:file.type,cacheControl:"public, max-age=3600"},customMetadata:{serviceId:service.id,uploadedBy:actor.actor}});
+  await env.DB.prepare("UPDATE services SET thumbnail_object_key=?,updated_at=? WHERE id=?").bind(key,now(),service.id).run();
+  if(service.thumbnail_object_key&&service.thumbnail_object_key.startsWith("public/services/"+service.id+"/"))await env.ASSETS.delete(service.thumbnail_object_key).catch(()=>{});
+  await audit(env,actor.actor,"SERVICE_THUMBNAIL_UPDATED","service",service.id,{contentType:file.type,size:file.size});
+  return j({success:true,coverUrl:"/api/media/services/"+encodeURIComponent(service.id)});
+ }
+ if(path==="/api/admin/services"&&method==="GET"){const x=await env.DB.prepare("SELECT * FROM services ORDER BY created_at DESC").all();return j({services:(x.results||[]).map(s=>({...s,coverUrl:s.thumbnail_object_key?"/api/media/services/"+encodeURIComponent(s.id):null}))});}
  if(path==="/api/admin/services"&&method==="POST"){
   const x=await r.json();if(!String(x.name||"").trim())throw err("กรุณาระบุชื่อบริการ");
   const sid=id("svc");await env.DB.prepare("INSERT INTO services(id,name,description,price_satang,duration_minutes,is_free,is_active,created_at,updated_at,slug,questions_limit,is_featured) VALUES(?,?,?,?,?,?,?,?,?,?,?,0)")
@@ -240,8 +261,16 @@ async function adminRoute(r,env,url,path,method){
 }
 async function publicRoute(r,env,url,path,method){
  if(path==="/api/health"&&method==="GET")return j({ok:true,service:"q-online",timestamp:now(),database:!!env.DB,storage:!!env.ASSETS});
+ const media=path.match(/^\/api\/media\/services\/([^/]+)$/);
+ if(media&&method==="GET"){
+  const row=await env.DB.prepare("SELECT thumbnail_object_key FROM services WHERE id=?").bind(media[1]).first();
+  if(!row?.thumbnail_object_key)throw err("ไม่พบรูปปกบริการ",404);
+  const object=await env.ASSETS.get(row.thumbnail_object_key);
+  if(!object)throw err("ไม่พบไฟล์รูปปก",404);
+  return new Response(object.body,{headers:{"content-type":object.httpMetadata?.contentType||"application/octet-stream","cache-control":"public, max-age=3600","x-content-type-options":"nosniff","content-disposition":"inline"}});
+ }
  if(path==="/api/services"&&method==="GET"){
-  const x=await env.DB.prepare("SELECT s.id,s.name,s.slug,s.description,s.price_satang,s.duration_minutes,s.is_free,s.is_featured,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.is_active=1 ORDER BY s.is_featured DESC,s.created_at DESC").all();return j({services:x.results||[]});
+  const x=await env.DB.prepare("SELECT s.id,s.name,s.slug,s.description,s.price_satang,s.duration_minutes,s.is_free,s.is_featured,s.thumbnail_object_key,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.is_active=1 ORDER BY s.is_featured DESC,s.created_at DESC").all();return j({services:(x.results||[]).map(s=>({...s,coverUrl:s.thumbnail_object_key?"/api/media/services/"+encodeURIComponent(s.id):null}))});
  }
  if(path==="/api/sessions"&&method==="GET"){
   const x=await env.DB.prepare("SELECT s.id,s.title,s.live_url,s.starts_at,s.booking_closes_at,s.max_queue,s.status,s.queue_counter,s.booking_open,(SELECT COUNT(*) FROM queue_tickets q WHERE q.live_session_id=s.id AND q.status<>'CANCELLED') booked_count FROM live_sessions s WHERE s.booking_open=1 AND s.status IN('OPEN','LIVE') AND (s.booking_closes_at IS NULL OR s.booking_closes_at>?) ORDER BY s.starts_at LIMIT 30").bind(now()).all();return j({sessions:x.results||[]});
