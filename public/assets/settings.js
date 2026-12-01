@@ -68,7 +68,7 @@
     function tabBody(){
       const fields=(schema[active]||[]).map(field).join('');
       let body=panel(tabs.find(t=>t[0]===active)[2],'ตั้งค่าและบันทึกการทำงานของระบบ',saveForm(fields));
-      if(active==='finance')body+=panel('การเชื่อมต่อ Thunder Solution','API Key เก็บใน Worker Secrets เท่านั้น','<div class="settings-secret-status"><div><strong>THUNDER_API_KEY</strong><small>'+(secret.thunderApiKey?'ตั้งค่าแล้ว':'ยังไม่ได้ตั้งค่า')+'</small></div><span class="status '+(secret.thunderApiKey?'ok':'wait')+'">'+(secret.thunderApiKey?'พร้อม':'ต้องตั้งค่า')+'</span></div><p class="helper">Cloudflare → Workers & Pages → q-online → Settings → Variables and Secrets เพื่อเพิ่ม THUNDER_API_KEY</p>');
+
       if(active==='security'){
         body=panel('เปลี่ยนรหัสผ่านผู้ดูแล','กรอกรหัสปัจจุบันและรหัสใหม่ได้โดยตรง ไม่ต้องสร้าง Hash','<form id="change-password-form"><div class="settings-fields"><div class="field"><label>รหัสผ่านปัจจุบัน</label><input name="currentPassword" type="password" required></div><div class="field"><label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)</label><input name="newPassword" type="password" minlength="8" required></div><div class="field"><label>ยืนยันรหัสผ่านใหม่</label><input name="confirmPassword" type="password" minlength="8" required></div></div><div class="settings-actions"><button class="btn btn-primary">เปลี่ยนรหัสผ่าน</button></div></form>')+body+
         panel('อุปกรณ์ที่เข้าสู่ระบบ','ตรวจสอบ Session ที่ยังใช้งานอยู่','<div class="panel-head"><h4>อุปกรณ์ที่ใช้งานอยู่</h4><button class="btn btn-soft" id="refresh-sessions">รีเฟรช</button></div><div id="settings-sessions-list" class="settings-list">กำลังโหลด...</div><button class="btn btn-soft" id="logout-all-devices">ออกจากระบบทุกอุปกรณ์</button>')+
