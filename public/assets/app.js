@@ -21,7 +21,12 @@
     if(/^#[0-9a-f]{6}$/i.test(cfg.secondaryColor||''))root.style.setProperty('--blue',cfg.secondaryColor);
     const fonts={'ibm-plex-sans-thai':"'IBM Plex Sans Thai','Inter',sans-serif",'inter':"'Inter','IBM Plex Sans Thai',sans-serif",'prompt':"'Prompt','IBM Plex Sans Thai',sans-serif"};
     if(fonts[cfg.font])document.body.style.fontFamily=fonts[cfg.font];
-    if(cfg.storeName){document.title=cfg.storeName+' | Q-Online';const brand=document.querySelector('.brand span:last-child');if(brand)brand.textContent=cfg.storeName;const foot=document.querySelector('.footer-grid strong');if(foot)foot.textContent=cfg.storeName}
+    if(cfg.storeName){
+      document.title=cfg.storeName+' | Q-Online';
+      const brand=document.querySelector('.brand span:last-child');if(brand)brand.textContent=cfg.storeName;
+      const foot=document.querySelector('.footer-grid strong');if(foot)foot.textContent=cfg.storeName;
+    }
+    if(cfg.description){const heroText=document.querySelector('.hero .hero-grid > div > p');if(heroText)heroText.textContent=cfg.description}
     if(cfg.logoUrl){const mark=document.querySelector('.brand-mark');if(mark)mark.innerHTML='<img src="'+esc(cfg.logoUrl)+'" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:inherit">'}
     if(cfg.faviconUrl){let link=document.querySelector('link[rel="icon"]');if(!link){link=document.createElement('link');link.rel='icon';document.head.appendChild(link)}link.href=cfg.faviconUrl}
     if(!cfg.showHero){const node=document.querySelector('.hero');if(node)node.hidden=true}
@@ -31,6 +36,19 @@
     document.body.classList.toggle('site-dark',!!cfg.darkMode);
     document.body.classList.toggle('cards-compact',cfg.cardStyle==='compact');
     document.body.classList.toggle('cards-image-first',cfg.cardStyle==='image-first');
+    const footer=document.querySelector('.footer-grid');
+    if(footer){
+      let contacts=footer.querySelector('.store-contact');
+      if(!contacts){contacts=document.createElement('div');contacts.className='store-contact';footer.appendChild(contacts)}
+      const links=[];
+      if(cfg.phone)links.push('<a href="tel:'+esc(cfg.phone)+'">'+esc(cfg.phone)+'</a>');
+      if(cfg.email)links.push('<a href="mailto:'+esc(cfg.email)+'">'+esc(cfg.email)+'</a>');
+      if(cfg.tiktokUrl&&/^https?:\/\//i.test(cfg.tiktokUrl))links.push('<a href="'+esc(cfg.tiktokUrl)+'" target="_blank" rel="noopener">TikTok</a>');
+      else if(cfg.tiktokUsername)links.push('<span>'+esc(cfg.tiktokUsername)+'</span>');
+      if(cfg.lineUrl&&/^https?:\/\//i.test(cfg.lineUrl))links.push('<a href="'+esc(cfg.lineUrl)+'" target="_blank" rel="noopener">LINE OA</a>');
+      contacts.innerHTML=links.length?'<div class="tiny muted">ช่องทางติดต่อ</div>'+links.join(' · '):'';
+      contacts.hidden=!links.length;
+    }
   }
   function serviceCover(s){
     if(s&&s.coverUrl)return '<img src="'+esc(s.coverUrl)+'" alt="รูปปก '+esc(s.name||'บริการ')+'" loading="lazy">';
