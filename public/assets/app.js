@@ -367,10 +367,11 @@ function dashboardLogin(){app.innerHTML='<div class="admin-login"><div class="lo
     }catch(e){toast(e.message,'error')}
     finally{isBusy=false;if(!closed)render()}
   }
+  const fullScreenPromise=requestFullScreen();
   try{await refresh()}catch(_){}
   if(!closed){
     refreshTimer=setInterval(()=>refresh(),3500);
-    await requestFullScreen();
+    await fullScreenPromise;
   }
 }
 
