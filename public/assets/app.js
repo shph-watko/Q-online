@@ -117,8 +117,10 @@ function renderTrack(r,bookingNo,token){
   const hasQueue=Boolean(r.ticketNo);
   const stats=hasQueue?'<div class="track-stats"><div class="track-stat"><span class="tiny muted">คิวก่อนหน้า</span><strong>'+Number(r.peopleAhead||0)+'</strong></div><div class="track-stat"><span class="tiny muted">เวลารอโดยประมาณ</span><strong>'+Number(r.estimatedMinutes||0)+' นาที</strong></div></div>':'';
   const timer=r.awaitingPayment?'<div class="payment-deadline-card"><div class="payment-deadline-heading">เวลาที่เหลือในการชำระเงิน</div><div class="payment-countdown" id="payment-countdown">10:00</div><p>กรุณาชำระเงินภายในเวลาที่กำหนด หากหมดเวลา ระบบจะยกเลิกรายการจองอัตโนมัติ แต่คุณยังใช้เลขที่จองนี้ตรวจสอบสถานะย้อนหลังได้</p></div>':'';
+  const qrArea=r.canPay?'<section class="tracking-qr-card"><div class="tracking-qr-title">QR Code สำหรับชำระเงิน</div><div id="tracking-qr-panel" class="tracking-qr-panel"><div class="tracking-qr-loading">กำลังเตรียม QR Code...</div></div><p class="tracking-qr-note">สแกน QR Code เพื่อชำระเงินตามยอดที่แสดง และบันทึกรูปไว้ใช้ชำระเงินได้</p></section>':'';
   const expired=r.statusKind==='expired'?'<div class="payment-expired-note"><strong>หมดเวลาชำระเงิน รายการจองถูกยกเลิกแล้ว</strong><p>คุณยังสามารถใช้เลขที่จองนี้และอุปกรณ์เดิมเพื่อตรวจสอบสถานะได้ รายการนี้จะไม่เข้าสู่คิว</p></div>':'';
-  x.innerHTML='<div class="divider"></div><div class="tracking"><div class="pill-row"><span class="status '+cls+'">'+esc(r.displayStatus||'กำลังดำเนินการ')+'</span></div>'+timer+expired+'<div class="tiny muted" style="margin-top:12px">หมายเลขคิว</div><div class="tracking-no">'+esc(r.ticketNo||(r.awaitingPayment?'ยังไม่ได้รับคิว':'—'))+'</div><strong>'+esc(r.serviceName||'')+'</strong>'+stats+'<div class="tiny muted">เลขที่จอง '+esc(r.bookingNo)+'</div>'+(hasQueue?'<p class="helper">เวลารอเป็นค่าประมาณและอาจเปลี่ยนตามการให้บริการจริง</p>':'')+'</div>';
+  x.innerHTML='<div class="divider"></div><div class="tracking"><div class="pill-row"><span class="status '+cls+'">'+esc(r.displayStatus||'กำลังดำเนินการ')+'</span></div>'+timer+qrArea+expired+'<div class="tiny muted" style="margin-top:12px">หมายเลขคิว</div><div class="tracking-no">'+esc(r.ticketNo||(r.awaitingPayment?'ยังไม่ได้รับคิว':'—'))+'</div><strong>'+esc(r.serviceName||'')+'</strong>'+stats+'<div class="tiny muted">เลขที่จอง '+esc(r.bookingNo)+'</div>'+(hasQueue?'<p class="helper">เวลารอเป็นค่าประมาณและอาจเปลี่ยนตามการให้บริการจริง</p>':'')+'</div>';
+  if(r.canPay&&bookingNo&&token)loadTrackingQr(bookingNo,token,r.amountSatang);
   if(r.awaitingPayment&&r.paymentExpiresAt&&bookingNo&&token){
     const deadline=Date.parse(r.paymentExpiresAt);let checking=false;
     const refresh=async()=>{if(checking)return;checking=true;try{const next=await api('/api/queue/'+encodeURIComponent(bookingNo)+'?token='+encodeURIComponent(token));renderTrack(next,bookingNo,token)}catch(e){toast(e.message,'error')}finally{checking=false}};
@@ -126,6 +128,35 @@ function renderTrack(r,bookingNo,token){
     tick();window.__qOnlineCountdown=setInterval(tick,1000);
     window.__qOnlineTrackRefresh=setInterval(refresh,5000);
   }
+}
+function trackingQrMarkup(qr,bookingNo,amountSatang){
+  return '<div class="tracking-qr-image-wrap"><img class="tracking-qr-image" src="'+qr.qrImage+'" alt="QR Code ชำระเงิน"></div><div class="tracking-qr-amount">'+money(amountSatang||qr.amountSatang||0)+'</div><button type="button" class="btn btn-primary btn-block" id="save-tracking-qr">'+icon('download')+' บันทึก QR Code</button><div class="tracking-qr-expiry">QR ใช้ได้ถึง '+esc(fmtDate(qr.expiresAt))+'</div>';
+}
+async function loadTrackingQr(bookingNo,token,amountSatang){
+  window.__qOnlineTrackQrCache=window.__qOnlineTrackQrCache||{};
+  const cache=window.__qOnlineTrackQrCache,existing=cache[bookingNo],panel=$('#tracking-qr-panel');
+  if(!panel)return;
+  if(existing?.qr&&Date.parse(existing.qr.expiresAt)>Date.now()){panel.innerHTML=trackingQrMarkup(existing.qr,bookingNo,amountSatang);bindTrackingQrSave(existing.qr,bookingNo);return;}
+  if(existing?.loading)return;
+  if(existing?.retryAt>Date.now()){panel.innerHTML='<div class="tracking-qr-error">'+esc(existing.error||'ยังไม่สามารถโหลด QR Code ได้')+'</div><button type="button" class="btn btn-soft btn-block" id="retry-tracking-qr">ลองอีกครั้ง</button>';$('#retry-tracking-qr').onclick=()=>{delete cache[bookingNo];loadTrackingQr(bookingNo,token,amountSatang)};return;}
+  cache[bookingNo]={loading:true};
+  panel.innerHTML='<div class="tracking-qr-loading">กำลังเตรียม QR Code...</div>';
+  try{
+    const qr=await api('/api/payments/'+encodeURIComponent(bookingNo)+'/qr',{method:'POST',body:JSON.stringify({token})});
+    cache[bookingNo]={qr};
+    const current=$('#tracking-qr-panel');if(current){current.innerHTML=trackingQrMarkup(qr,bookingNo,amountSatang);bindTrackingQrSave(qr,bookingNo)}
+  }catch(error){
+    cache[bookingNo]={error:error.message,retryAt:Date.now()+10000};
+    const current=$('#tracking-qr-panel');if(current){current.innerHTML='<div class="tracking-qr-error">'+esc(error.message||'ไม่สามารถสร้าง QR Code ได้')+'</div><button type="button" class="btn btn-soft btn-block" id="retry-tracking-qr">ลองอีกครั้ง</button>';$('#retry-tracking-qr').onclick=()=>{delete cache[bookingNo];loadTrackingQr(bookingNo,token,amountSatang)}}
+  }
+}
+function bindTrackingQrSave(qr,bookingNo){
+  const button=$('#save-tracking-qr');if(!button)return;
+  button.onclick=()=>{
+    const ext=(qr.mimeType||'image/png').includes('jpeg')?'jpg':(qr.mimeType||'image/png').includes('webp')?'webp':'png';
+    const link=document.createElement('a');link.href=qr.qrImage;link.download='Q-Online-'+bookingNo+'-QR.'+ext;
+    document.body.appendChild(link);link.click();link.remove();
+  };
 }
 function dashboardLogin(){app.innerHTML='<div class="admin-login"><div class="login-card"><div class="login-brand"><div class="brand-mark">'+icon('shield')+'</div><h1>Q-Online Admin</h1><p>เข้าสู่ระบบจัดการร้านค้า</p></div><form id="login-form"><div class="field"><label>รหัสเข้าใช้งาน</label><input type="password" name="password" required autocomplete="current-password" placeholder="กรอกรหัสเข้าใช้งาน" /></div><button class="btn btn-primary btn-block" style="margin-top:18px">เข้าสู่ระบบ</button><div class="helper" style="text-align:center;margin-top:15px">เฉพาะผู้ดูแลระบบที่ได้รับอนุญาต</div></form></div></div>';$('#login-form').onsubmit=async e=>{e.preventDefault();const b=e.currentTarget.querySelector('button');b.disabled=true;try{await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:e.currentTarget.password.value})});await dashboard()}catch(err){toast(err.message,'error');b.disabled=false;e.currentTarget.password.value=''}}}
   const nav=[['ภาพรวม','overview','grid','ภาพรวม'],['ระบบให้บริการ','section'],['จัดการคิว','queue','list','คิว'],['รายการจอง','bookings','calendar','การจอง'],['รอบให้บริการ','sessions','calendar','รอบให้บริการ'],['จัดการบริการ','section'],['รายการบริการ','services','book','บริการ'],['การเงิน','section'],['การชำระเงิน','payments','wallet','การชำระเงิน'],['ลูกค้า','customers','users','ลูกค้า'],['รายงาน','reports','chart','รายงาน'],['ตั้งค่า','settings','settings','ตั้งค่า']];
