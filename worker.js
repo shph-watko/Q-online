@@ -12,7 +12,7 @@ const baht=n=>Number(n||0)/100;
 const err=(m,s=400)=>Object.assign(new Error(m),{status:s});
 const statusLabel=s=>({WAITING:"รอเรียกคิว",CALLED:"กำลังเรียกคิว",IN_PROGRESS:"กำลังให้บริการ",COMPLETED:"เสร็จสิ้น",SKIPPED:"ข้ามคิว",CANCELLED:"ยกเลิก",NO_SHOW:"ไม่มาตามเรียก"}[s]||s);
 const SETTING_DEFAULTS={
- store_name:"e-Q ดูดวงออนไลน์",store_description:"บริการออนไลน์ผ่าน TikTok Live",
+ store_name:"e-Q ดูดวงออนไลน์",store_description:"บริการออนไลน์ผ่าน TikTok Live",store_logo_object_key:"",favicon_object_key:"",banner_object_key:"",
  contact_phone:"",contact_email:"",tiktok_username:"",tiktok_url:"",line_oa_url:"",
  queue_prefix:"Q",queue_start_number:"1",max_queue_per_session:"0",booking_advance_minutes:"10080",booking_expiry_minutes:"10",avg_minutes_per_queue:"10",
  priority_queue_enabled:"0",free_queue_enabled:"1",manual_queue_enabled:"1",require_payment_before_queue:"1",skip_queue_rule:"end",
@@ -227,8 +227,9 @@ async function adminRoute(r,env,url,path,method){
  const actor=await needAdmin(r,env);
  if(path==="/api/admin/me"&&method==="GET")return j({authenticated:true});
  if(path==="/api/admin/settings"&&method==="GET"){
-  const settings=await readSettings(env);
-  return j({settings,secretStatus:{adminPassword:!!env.ADMIN_PASSWORD,thunderApiKey:!!env.THUNDER_API_KEY,promptpay:!!env.THUNDER_PROMPTPAY_MSISDN||!!settings.promptpay_msisdn}});
+  const settings=await readSettings(env),passwordRow=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key='admin_password_hash'").first();
+  const media={logo:settings.store_logo_object_key?"/api/media/settings/logo":null,favicon:settings.favicon_object_key?"/api/media/settings/favicon":null,banner:settings.banner_object_key?"/api/media/settings/banner":null};
+  return j({settings,media,secretStatus:{adminPassword:!!env.ADMIN_PASSWORD||!!passwordRow?.setting_value,thunderApiKey:!!env.THUNDER_API_KEY,promptpay:!!env.THUNDER_PROMPTPAY_MSISDN||!!settings.promptpay_msisdn}});
  }
  if(path==="/api/admin/settings"&&method==="PUT"){
   const x=await r.json(),values={};
