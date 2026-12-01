@@ -121,7 +121,7 @@ async function adminRoute(r,env,url,path,method){
   const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE ip_hash=? AND succeeded=0 AND attempted_at>datetime('now','-15 minutes')").bind(ip).first();
   if(Number(count?.n||0)>=8)throw err("พยายามเข้าสู่ระบบหลายครั้ง กรุณารอ 15 นาที",429);
   const x=await r.json(),row=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key='admin_password_hash'").first();
-  const ok=await pwOk(String(x.password||""),row?.setting_value||env.ADMIN_PASSWORD_HASH||"");
+  const ok=await pwOk(String(x.password||""),env.ADMIN_PASSWORD_HASH||row?.setting_value||"");
   await env.DB.prepare("INSERT INTO auth_attempts(id,ip_hash,succeeded,attempted_at) VALUES(?,?,?,?)").bind(id("attempt"),ip,ok?1:0,now()).run();
   if(!ok)throw err("รหัสเข้าใช้งานไม่ถูกต้อง",401);
   const token=b64(crypto.getRandomValues(new Uint8Array(32))),session=id("sess");
