@@ -129,3 +129,5 @@ Important implementation details:
 - Network failures or Thunder quota/service failures are marked `FAILED`, never treated as paid, and the customer can retry the same image after the verification service becomes available.
 - Customers can see the reason in tracking and upload a replacement slip from the tracking page. Admin payment records display the rejection reason.
 - The D1 migration `0005_slip_fingerprints.sql` creates the persistent anti-replay registry.
+
+- Thunder may return `SLIP_PENDING` for recent Bangkok Bank transfers (the provider documentation notes that slips from the last five minutes may not be ready). These are marked retryable rather than fake/duplicate; the same image can be resubmitted after waiting.
