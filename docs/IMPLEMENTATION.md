@@ -89,3 +89,14 @@ Admin (requires HttpOnly session cookie):
 - Public image delivery uses `GET /api/media/services/:serviceId`; the object key itself is not exposed to customers.
 - Customer service cards and the booking service selector show the selected service cover.
 - Replacing a cover removes the previous service cover object after the new upload is stored.
+
+
+## Ten-minute payment deadline
+
+- Each paid booking receives a fixed expiry timestamp at the time it is created (10 minutes).
+- Creating or refreshing a QR code does not extend the deadline.
+- The booking tracking endpoint checks expiry and returns customer-facing Thai status labels without exposing internal payment status values.
+- When the deadline is reached, the Worker marks the booking `EXPIRED`, marks the payment `FAILED` with a Thai expiry reason, and cancels any not-yet-started queue ticket.
+- The customer can continue to check the booking later using the same booking number and private tracking token; the status is retained and shown as cancelled due to timeout.
+- The tracking page displays a `MM:SS` countdown and calls the tracking API at zero.
+- A Cloudflare Cron Trigger runs the expiry sweep every minute so bookings are also cancelled when the customer closes the page.
