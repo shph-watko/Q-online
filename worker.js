@@ -544,8 +544,18 @@ async function adminRoute(r,env,url,path,method){
   await audit(env,actor.actor,"SESSION_SOFT_DELETED","live_session",lm[1],{title:session.title,pendingBookingsExpired:true,completedHistoryPreserved:true});
   return j({success:true,message:"ซ่อนรอบให้บริการแล้ว ประวัติคิวที่เสร็จสิ้นยังคงอยู่"});
  }
+ const paymentDelete=path.match(/^\/api\/admin\/payments\/([^/]+)$/);
+ if(paymentDelete&&method==="DELETE"){
+  const payment=await env.DB.prepare("SELECT p.id,p.status,p.provider_reference,b.booking_no FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE p.id=? AND p.deleted_at IS NULL").bind(paymentDelete[1]).first();
+  if(!payment)throw err("ไม่พบรายการชำระเงิน หรือรายการนี้ถูกซ่อนแล้ว",404);
+  if(payment.status==="VERIFYING")throw err("รายการนี้กำลังตรวจสอบสลิป กรุณารอผลตรวจสอบก่อนซ่อนรายการ",409);
+  const stamp=now();
+  await env.DB.prepare("UPDATE payments SET deleted_at=? WHERE id=? AND deleted_at IS NULL").bind(stamp,payment.id).run();
+  await audit(env,actor.actor,"PAYMENT_SOFT_DELETED","payment",payment.id,{bookingNo:payment.booking_no,paymentStatus:payment.status,providerReference:payment.provider_reference,financialEvidencePreserved:true,refundIssued:false});
+  return j({success:true,message:"ซ่อนรายการชำระเงินแล้ว โดยเก็บสลิปและหลักฐานทางการเงินไว้"});
+ }
  if(path==="/api/admin/payments"&&method==="GET"){
-  const x=await env.DB.prepare("SELECT p.*,b.booking_no,c.display_name FROM payments p JOIN bookings b ON b.id=p.booking_id JOIN customers c ON c.id=b.customer_id ORDER BY p.created_at DESC LIMIT 500").all();return j({payments:x.results||[]});
+  const x=await env.DB.prepare("SELECT p.*,b.booking_no,c.display_name FROM payments p JOIN bookings b ON b.id=p.booking_id JOIN customers c ON c.id=b.customer_id WHERE p.deleted_at IS NULL ORDER BY p.created_at DESC LIMIT 500").all();return j({payments:x.results||[]});
  }
  const pm=path.match(/^\/api\/admin\/payments\/([^/]+)\/(approve|reject|slip)$/);
  if(pm&&method==="GET"&&pm[2]==="slip"){
