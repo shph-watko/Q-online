@@ -411,7 +411,9 @@ async function adminRoute(r,env,url,path,method){
     await env.DB.prepare("UPDATE bookings SET status='CANCELLED',updated_at=? WHERE id=?").bind(now(),q.booking_id).run();
    }else if(rule==="end"){
     const tail=await env.DB.prepare("SELECT COALESCE(MAX(queue_sequence),0)+1 AS next_sequence FROM queue_tickets WHERE live_session_id=?").bind(q.live_session_id).first();
-    const update=await env.DB.prepare("UPDATE queue_tickets SET status='WAITING',queue_sequence=? WHERE id=? AND status IN('WAITING','CALLED')").bind(Number(tail?.next_sequence||1),qid).run();
+    const nextSequence=Number(tail?.next_sequence||1);
+    await env.DB.prepare("UPDATE live_sessions SET queue_counter=MAX(queue_counter,?),updated_at=? WHERE id=?").bind(nextSequence,now(),q.live_session_id).run();
+    const update=await env.DB.prepare("UPDATE queue_tickets SET status='WAITING',queue_sequence=? WHERE id=? AND status IN('WAITING','CALLED')").bind(nextSequence,qid).run();
     if(!update.meta?.changes)throw err("ไม่สามารถย้ายคิวไปท้ายแถวได้",409);
    }else{
     const update=await env.DB.prepare("UPDATE queue_tickets SET status='SKIPPED' WHERE id=? AND status IN('WAITING','CALLED')").bind(qid).run();
