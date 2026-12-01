@@ -668,7 +668,7 @@ async function publicRoute(r,env,url,path,method){
  const qr=path.match(/^\/api\/payments\/([^/]+)\/qr$/);if(qr&&method==="POST"){const x=await r.json();return j(await makeQr(env,qr[1],String(x.token||"")));}
  const sl=path.match(/^\/api\/payments\/([^/]+)\/slip$/);if(sl&&method==="POST")return j(await verifySlip(r,env,sl[1]));
  const tr=path.match(/^\/api\/queue\/([^/]+)$/);if(tr&&method==="GET"){
-  const token=url.searchParams.get("token")||"",first=await env.DB.prepare("SELECT id FROM bookings WHERE booking_no=? AND public_token=?").bind(tr[1],token).first();if(!first)throw err("ไม่พบรายการจองหรือ Token ไม่ถูกต้อง",404);
+  const token=url.searchParams.get("token")||"",first=await env.DB.prepare("SELECT id FROM bookings WHERE booking_no=? AND public_token=?").bind(tr[1],token).first();if(!first)throw err("ไม่พบรหัสจองในระบบ",404);
   await expirePendingBookings(env,first.id);
   const b=await env.DB.prepare("SELECT id,booking_no,service_name_snapshot,status,live_session_id,public_token FROM bookings WHERE id=?").bind(first.id).first();
   const p=await env.DB.prepare("SELECT status,amount_satang,expires_at,qr_expires_at,qr_image_object_key,created_at,rejection_reason FROM payments WHERE booking_id=?").bind(b.id).first();
