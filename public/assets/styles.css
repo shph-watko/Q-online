@@ -40,3 +40,54 @@
 .payment-expired-note{margin:20px 0;padding:17px;border-radius:14px;border:1px solid #DDE2E4;background:#F5F7F7}
 .payment-expired-note strong{font-size:14px;color:#394148}
 @media(max-width:680px){.payment-deadline-card{padding:17px 13px}.payment-countdown{font-size:46px}}
+
+
+/* Admin settings - five detailed sections */
+.settings-page{display:flex;flex-direction:column;gap:18px}
+.settings-intro{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:5px 2px 2px}
+.settings-intro h3{margin:5px 0 2px;font-size:25px}
+.settings-intro p{margin:0;color:var(--muted)}
+.settings-tabs{display:flex;gap:8px;overflow-x:auto;padding:3px 1px 9px;scrollbar-width:thin}
+.settings-tab{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;padding:12px 15px;border:1px solid var(--line);border-radius:13px;background:#fff;color:#535D64;font-weight:600;font-size:13px;white-space:nowrap}
+.settings-tab.active{background:#FFF8DC;border-color:#EBD26A;color:#68530A}
+.settings-tab .icon{width:17px;height:17px}
+.settings-content,.settings-stack{display:flex;flex-direction:column;gap:15px;min-width:0}
+.settings-section{padding:20px}
+.settings-section>.panel-head{margin-bottom:16px}
+.settings-section>.panel-head h3{margin:0 0 3px}
+.settings-section>.panel-head p{margin:0}
+.settings-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}
+.settings-fields .field{min-width:0}
+.settings-fields .field.full{grid-column:1/-1}
+.settings-actions{display:flex;justify-content:flex-end;padding-top:16px;margin-top:16px;border-top:1px solid var(--line)}
+.setting-check{display:flex;align-items:flex-start;gap:10px;padding:13px 14px;border:1px solid var(--line);border-radius:12px;background:#FFFEFA;min-height:54px}
+.setting-check input{width:19px;height:19px;flex:0 0 auto;margin:2px 0 0;accent-color:#D2AB20}
+.setting-check span{font-weight:500;font-size:14px;line-height:1.45}
+.settings-check-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.settings-upload{display:grid;grid-template-columns:180px minmax(0,1fr);align-items:center;gap:15px;border:1px solid var(--line);border-radius:14px;background:#FFFEFA;padding:12px}
+.setting-upload-preview{height:115px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:10px;background:linear-gradient(135deg,#FFF8E5,#EDF7FC);color:#8A9298}
+.setting-upload-preview img{width:100%;height:100%;object-fit:contain}
+.setting-upload-preview span{display:flex;flex-direction:column;align-items:center;gap:5px}
+.setting-upload-preview .icon{width:28px;height:28px}
+.settings-upload input[type=file]{display:block;max-width:100%;margin:10px 0 4px;font-size:13px}
+.settings-upload small{display:block;color:var(--muted);font-size:12px}
+.settings-secret-status{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);background:#FFFEFA;border-radius:12px;padding:14px;margin:10px 0}
+.settings-secret-status strong,.settings-secret-status small{display:block}
+.settings-secret-status small{font-size:12px;color:var(--muted);margin-top:3px}
+.settings-list{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.settings-list-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px;border:1px solid var(--line);border-radius:12px;background:#FFFEFA}
+.settings-list-row strong,.settings-list-row small{display:block;overflow-wrap:anywhere}
+.settings-list-row small{font-size:12px;color:var(--muted);margin:4px 0}
+.settings-list-row .status{display:inline-flex;margin-top:4px}
+@media(max-width:720px){
+ .settings-intro{align-items:flex-start;flex-direction:column}
+ .settings-tabs{margin-right:-4px;padding-bottom:10px}
+ .settings-tab{padding:11px 12px;font-size:12px}
+ .settings-section{padding:15px}
+ .settings-fields{grid-template-columns:1fr;gap:12px}
+ .settings-check-grid{grid-template-columns:1fr}
+ .settings-upload{grid-template-columns:1fr}
+ .setting-upload-preview{height:150px}
+ .settings-list-row{align-items:flex-start;flex-direction:column}
+ .settings-list-row .btn{width:100%}
+}
