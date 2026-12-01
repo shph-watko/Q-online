@@ -105,7 +105,7 @@
 async function trackModal(prefill){
   openModal('ติดตามการจอง','<form id="track-form"><div class="field"><label>เลขที่จอง</label><input name="bookingNo" value="'+esc(prefill||'')+'" required placeholder="เช่น QO-261201-AB12" /></div><button class="btn btn-primary btn-block" style="margin-top:15px">ค้นหาสถานะ</button></form><div id="track-result-body"></div>','',false);
   const lookup=async(no,token)=>{const r=await api('/api/queue/'+encodeURIComponent(no)+'?token='+encodeURIComponent(token));renderTrack(r,no,token);};
-  $('#track-form').onsubmit=async e=>{e.preventDefault();const no=e.currentTarget.bookingNo.value.trim();const token=localStorage.getItem('qonline_token_'+no);if(!token){toast('ไม่พบรหัสติดตามในอุปกรณ์นี้ กรุณาเปิดลิงก์ส่วนตัวจากหน้าจองเดิม','error');return}try{await lookup(no,token)}catch(err){toast(err.message,'error')}};
+  $('#track-form').onsubmit=async e=>{e.preventDefault();const no=e.currentTarget.bookingNo.value.trim();const token=localStorage.getItem('qonline_token_'+no);if(!token){toast('ไม่พบรหัสจองในระบบ','error');return}try{await lookup(no,token)}catch(err){toast(err.message,'error')}};
   if(prefill){const token=localStorage.getItem('qonline_token_'+prefill);if(token)$('#track-form').requestSubmit()}
 }
 function renderTrack(r,bookingNo,token){
