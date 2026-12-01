@@ -188,7 +188,7 @@ function dashboardLogin(){app.innerHTML='<div class="admin-login"><div class="lo
     $('#logout').onclick=async()=>{try{await api('/api/admin/logout',{method:'POST',body:'{}'})}catch{}dashboardLogin()};$('#sidebar-toggle').onclick=()=>$('#sidebar').classList.toggle('open');$('#sidebar').querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>adminPage(b.dataset.page));adminPage('overview')}
   let adminCache={};
   async function adminPage(page){$('#sidebar').classList.remove('open');$('#sidebar').querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const titles={overview:'ภาพรวมร้านค้า',queue:'จัดการคิว',bookings:'รายการจอง',sessions:'รอบให้บริการ',services:'รายการบริการ',payments:'การชำระเงิน',customers:'ลูกค้า',reports:'รายงาน',settings:'ตั้งค่าระบบ'};$('#page-title').textContent=titles[page]||page;const root=$('#admin-content');root.innerHTML='<div class="panel"><div class="empty">กำลังโหลดข้อมูล...</div></div>';try{if(page==='overview'){const d=await api('/api/admin/dashboard');root.innerHTML='<div class="stats-grid">'+[['การจองวันนี้',d.todayBookings||0],['คิวรอให้บริการ',d.waiting||0],['กำลังให้บริการ',d.inService||0],['รายได้วันนี้',money(d.todayRevenue||0)]].map(x=>'<div class="stat-card"><span>'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join('')+'</div><section class="panel"><div class="panel-head"><h3>คิวล่าสุด</h3><button class="btn btn-soft" data-goto="queue">ดูคิวทั้งหมด</button></div><div class="table-wrap"><table><thead><tr><th>คิว</th><th>ลูกค้า</th><th>บริการ</th><th>สถานะ</th></tr></thead><tbody>'+((d.recentQueue||[]).map(q=>'<tr><td>'+esc(q.ticket_no||'-')+'</td><td>'+esc(q.display_name)+'</td><td>'+esc(q.service_name_snapshot)+'</td><td>'+statusTag(q.queue_status||q.status)+'</td></tr>').join('')||'<tr><td colspan="4" class="empty">ยังไม่มีคิว</td></tr>')+'</tbody></table></div></section>';root.querySelector('[data-goto]').onclick=()=>adminPage('queue')}
-      else if(page==='queue'){const d=await api('/api/admin/queue');root.innerHTML='<div class="toolbar"><select id="queue-session"><option value="">ทุกรอบ</option>'+(d.sessions||[]).map(s=>'<option value="'+esc(s.id)+'">'+esc(s.title)+'</option>').join('')+'</select><button class="btn btn-soft" id="queue-refresh">'+icon('refresh')+' รีเฟรช</button></div><div class="admin-grid"><section class="panel"><div class="panel-head"><h3>คิวที่รอเรียก / กำลังให้บริการ</h3></div><div id="queue-list"></div></section><section class="panel"><div class="panel-head"><h3>คิวที่เสร็จสิ้นล่าสุด</h3></div><div id="done-list"></div></section></div>';renderAdminQueue(d);$('#queue-refresh').onclick=()=>adminPage('queue');$('#queue-session').onchange=()=>{const id=$('#queue-session').value;renderAdminQueue(d,id)}}
+      else if(page==='queue'){const d=await api('/api/admin/queue');root.innerHTML='<div class="toolbar queue-toolbar"><select id="queue-session"><option value="">ทุกรอบ</option>'+(d.sessions||[]).map(s=>'<option value="'+esc(s.id)+'">'+esc(s.title)+'</option>').join('')+'</select><button class="btn btn-soft" id="queue-refresh">'+icon('refresh')+' รีเฟรช</button><button class="btn btn-primary" id="open-queue-board">'+icon('monitor')+' หน้าจอคิว</button></div><div class="admin-grid"><section class="panel"><div class="panel-head"><h3>คิวที่รอเรียก / กำลังให้บริการ</h3></div><div id="queue-list"></div></section><section class="panel"><div class="panel-head"><h3>คิวที่เสร็จสิ้นล่าสุด</h3></div><div id="done-list"></div></section></div>';renderAdminQueue(d);$('#queue-refresh').onclick=()=>adminPage('queue');$('#queue-session').onchange=()=>{const id=$('#queue-session').value;renderAdminQueue(d,id)};$('#open-queue-board').onclick=()=>openQueueBoard($('#queue-session').value)}
       else if(page==='bookings'){const d=await api('/api/admin/bookings');root.innerHTML='<section class="panel"><div class="panel-head"><h3>รายการจองทั้งหมด</h3><button class="btn btn-soft" id="reload">รีเฟรช</button></div><div class="table-wrap"><table><thead><tr><th>เลขที่จอง</th><th>ลูกค้า</th><th>บริการ</th><th>ยอดเงิน</th><th>ชำระเงิน</th><th>คิว</th><th>เวลา</th></tr></thead><tbody>'+d.bookings.map(b=>'<tr><td>'+esc(b.booking_no)+'</td><td>'+esc(b.display_name)+'</td><td>'+esc(b.service_name_snapshot)+'</td><td>'+money(b.price_satang)+'</td><td>'+statusTag(b.payment_status)+'</td><td>'+statusTag(b.queue_status||b.status)+'</td><td>'+fmtDate(b.created_at)+'</td></tr>').join('')+'</tbody></table></div></section>';$('#reload').onclick=()=>adminPage('bookings')}
       else if(page==='services'){const d=await api('/api/admin/services');adminCache.services=d.services;root.innerHTML='<section class="panel"><div class="panel-head"><h3>จัดการรายการบริการ</h3><button class="btn btn-primary" id="add-service">'+icon('plus')+' เพิ่มบริการ</button></div><div class="table-wrap"><table><thead><tr><th>ชื่อบริการ</th><th>ราคา</th><th>ระยะเวลา</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>'+d.services.map(s=>'<tr><td><div class="admin-service-cell">'+(s.coverUrl?'<img src="'+esc(s.coverUrl)+'" alt="" loading="lazy">':'<span class="admin-service-placeholder">'+icon('image')+'</span>')+'<strong>'+esc(s.name)+'</strong></div></td><td>'+(s.is_free?'ฟรี':money(s.price_satang))+'</td><td>'+Number(s.duration_minutes)+' นาที</td><td>'+statusTag(s.is_active?'ACTIVE':'INACTIVE')+'</td><td><button class="btn btn-soft" data-edit="'+esc(s.id)+'">แก้ไข</button></td></tr>').join('')+'</tbody></table></div></section>';$('#add-service').onclick=()=>serviceForm();root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>serviceForm(d.services.find(s=>s.id===b.dataset.edit)))}
       else if(page==='sessions'){const d=await api('/api/admin/sessions');root.innerHTML='<section class="panel"><div class="panel-head"><h3>รอบให้บริการ</h3><button class="btn btn-primary" id="add-session">'+icon('plus')+' สร้างรอบ</button></div><div class="table-wrap"><table><thead><tr><th>ชื่อรอบ</th><th>วันเวลา</th><th>สถานะ</th><th>คิว</th><th>จัดการ</th></tr></thead><tbody>'+d.sessions.map(s=>'<tr><td>'+esc(s.title)+'</td><td>'+fmtDate(s.starts_at)+'</td><td>'+statusTag(s.status)+'</td><td>'+Number(s.queue_counter||0)+(s.max_queue?' / '+s.max_queue:'')+'</td><td><button class="btn btn-soft" data-toggle="'+esc(s.id)+'" data-open="'+(s.booking_open?0:1)+'">'+(s.booking_open?'ปิดรับคิว':'เปิดรับคิว')+'</button></td></tr>').join('')+'</tbody></table></div></section>';$('#add-session').onclick=()=>sessionForm();root.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=async()=>{try{await api('/api/admin/sessions/'+b.dataset.toggle,{method:'PATCH',body:JSON.stringify({bookingOpen:Number(b.dataset.open)})});toast('อัปเดตรอบแล้ว');adminPage('sessions')}catch(e){toast(e.message,'error')}})}
@@ -231,6 +231,149 @@ function dashboardLogin(){app.innerHTML='<div class="admin-login"><div class="lo
     else if(['FAILED','REJECTED','DUPLICATE','CANCELLED','EXPIRED','INACTIVE','CLOSED','NO_SHOW'].includes(v))cls='bad';
     return '<span class="status '+cls+'">'+esc(labels[v]||v)+'</span>';
   }
+  async function openQueueBoard(initialSessionId=''){
+  if(document.getElementById('queue-board-screen'))return;
+  let selectedSessionId=initialSessionId||'',selectedQueueId=null,boardData=null,refreshTimer=null,isRefreshing=false,isBusy=false,closed=false;
+  const shell=document.createElement('div');shell.id='queue-board-screen';shell.className='queue-board-screen';
+  document.body.appendChild(shell);
+  const close=async()=>{
+    if(closed)return;closed=true;
+    if(refreshTimer)clearInterval(refreshTimer);
+    document.removeEventListener('keydown',onKeyDown);
+    try{if(document.fullscreenElement)await document.exitFullscreen()}catch(_){}
+    try{if(screen.orientation?.unlock)screen.orientation.unlock()}catch(_){}
+    shell.remove();
+  };
+  const onKeyDown=e=>{if(e.key==='Escape'){e.preventDefault();close()}};
+  document.addEventListener('keydown',onKeyDown);
+  const requestFullScreen=async()=>{
+    try{
+      if(!document.fullscreenElement&&shell.requestFullscreen)await shell.requestFullscreen({navigationUI:'hide'});
+    }catch(_){}
+    try{
+      if(screen.orientation?.lock)await screen.orientation.lock('landscape');
+    }catch(_){}
+  };
+  function filteredRows(){
+    return (boardData?.queue||[]).filter(q=>!selectedSessionId||q.live_session_id===selectedSessionId);
+  }
+  function cardDetail(q){
+    if(!q)return '<div class="queue-board-empty-detail"><div class="queue-board-empty-mark">'+icon('ticket')+'</div><strong>ยังไม่มีรายการคิว</strong><span>เมื่อมีการจองและชำระเงินแล้ว คิวจะแสดงที่นี่</span></div>';
+    return '<div class="queue-board-detail-ticket">'+esc(q.ticket_no)+'</div>'+
+      '<div class="queue-board-detail-name">'+esc(q.display_name||'ไม่ระบุชื่อ')+'</div>'+
+      '<div class="queue-board-detail-grid">'+
+       '<div><span>บริการ</span><strong>'+esc(q.service_name_snapshot||'-')+'</strong></div>'+
+       '<div><span>ราคา</span><strong>'+(Number(q.price_satang)===0?'ฟรี':money(q.price_satang))+'</strong></div>'+
+       '<div><span>TikTok</span><strong>'+(q.tiktok_username?'@'+esc(q.tiktok_username.replace(/^@/,'')):'-')+'</strong></div>'+
+       '<div><span>ระยะเวลา</span><strong>'+(Number(q.service_duration_minutes||0)>0?Number(q.service_duration_minutes)+' นาที':'ไม่ระบุ')+'</strong></div>'+
+      '</div>'+
+      (q.service_description?'<div class="queue-board-detail-block"><span>รายละเอียดบริการ</span><p>'+esc(q.service_description)+'</p></div>':'')+
+      (q.question?'<div class="queue-board-detail-block"><span>คำถาม / รายละเอียดที่ลูกค้าต้องการ</span><p>'+esc(q.question)+'</p></div>':'')+
+      '<div class="queue-board-booking-ref">เลขที่จอง '+esc(q.booking_no||'-')+'</div>';
+  }
+  function render(){
+    if(closed||!boardData)return;
+    const all=filteredRows();
+    const active=all.filter(q=>['IN_PROGRESS','CALLED'].includes(q.status)).sort((a,b)=>(a.status==='IN_PROGRESS'?-1:1)-(b.status==='IN_PROGRESS'?-1:1)||Number(a.queue_sequence)-Number(b.queue_sequence));
+    const current=active[0]||null;
+    const waiting=all.filter(q=>q.status==='WAITING').sort((a,b)=>Number(a.queue_sequence)-Number(b.queue_sequence));
+    const upcoming=waiting.slice(0,4);
+    const available=all.filter(q=>['WAITING','CALLED','IN_PROGRESS'].includes(q.status));
+    let selected=available.find(q=>q.id===selectedQueueId)||current||waiting[0]||null;
+    if(selected)selectedQueueId=selected.id;else selectedQueueId=null;
+    const sessions=boardData.sessions||[];
+    const currentBlock=current?
+      '<div class="queue-board-current-card">'+
+       '<div class="queue-board-current-top"><span class="queue-board-kicker">คิวปัจจุบัน</span>'+statusTag(current.status)+'</div>'+
+       '<div class="queue-board-current-no">'+esc(current.ticket_no)+'</div>'+
+       '<div class="queue-board-current-customer">'+esc(current.display_name||'ไม่ระบุชื่อ')+'</div>'+
+       '<div class="queue-board-current-service">'+esc(current.service_name_snapshot||'')+'</div>'+
+       '<div class="queue-board-current-meta">'+(current.tiktok_username?'@'+esc(current.tiktok_username.replace(/^@/,''))+' · ':'')+(Number(current.price_satang)===0?'ฟรี':money(current.price_satang))+'</div>'+
+      '</div>'
+      :'<div class="queue-board-no-current"><div class="queue-board-no-current-icon">'+icon('ticket')+'</div><strong>ยังไม่มีคิวปัจจุบัน</strong><span>กด “เรียกคิวถัดไป” เพื่อเริ่มเรียกคิว</span></div>';
+    const nextCards=upcoming.length?upcoming.map((q,i)=>
+      '<button type="button" class="queue-board-next-card '+(selected?.id===q.id?'selected':'')+'" data-board-select="'+esc(q.id)+'">'+
+       '<span class="queue-board-next-order">'+(i+1)+'</span>'+
+       '<span class="queue-board-next-copy"><strong>'+esc(q.ticket_no)+'</strong><small>'+esc(q.display_name||'ไม่ระบุชื่อ')+'</small><small>'+esc(q.service_name_snapshot||'')+'</small></span>'+
+       '<span class="queue-board-next-status">'+(selected?.id===q.id?'เลือกอยู่':'รายละเอียด')+'</span>'+
+      '</button>'
+    ).join(''):'<div class="queue-board-no-next">ไม่มีคิวถัดไปในรอบนี้</div>';
+    const primaryAction=current?.status==='IN_PROGRESS'
+      ?'<button type="button" class="queue-board-action queue-board-action-primary" data-board-action="complete">'+icon('check-circle')+' จบคิวและเรียกถัดไป</button>'
+      :current?.status==='CALLED'
+        ?'<button type="button" class="queue-board-action queue-board-action-primary" data-board-action="start">'+icon('play')+' เริ่มให้บริการ</button>'
+        :waiting.length
+          ?'<button type="button" class="queue-board-action queue-board-action-primary" data-board-action="call-next">'+icon('megaphone')+' เรียกคิวถัดไป</button>'
+          :'<button type="button" class="queue-board-action queue-board-action-primary" disabled>'+icon('check')+' ไม่มีคิวรอเรียก</button>';
+    const canSkip=selected&&['WAITING','CALLED'].includes(selected.status);
+    shell.innerHTML=
+      '<div class="queue-board-topbar">'+
+       '<div class="queue-board-brand"><span class="queue-board-brand-mark">'+icon('monitor')+'</span><div><strong>หน้าจอคิว</strong><small>Q-ONLINE · QUEUE CONTROL</small></div></div>'+
+       '<div class="queue-board-top-actions">'+
+        '<select id="queue-board-session"><option value="">ทุกรอบ</option>'+sessions.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===selectedSessionId?'selected':'')+'>'+esc(s.title)+'</option>').join('')+'</select>'+
+        '<button type="button" class="queue-board-icon-btn" id="queue-board-refresh" title="รีเฟรช">'+icon('refresh')+'</button>'+
+        '<button type="button" class="queue-board-close" id="queue-board-close">'+icon('x')+' <span>ปิดหน้าจอ</span></button>'+
+       '</div>'+
+      '</div>'+
+      '<div class="queue-board-layout">'+
+       '<section class="queue-board-left">'+
+        '<div class="queue-board-section-head"><div><span class="queue-board-eyebrow">NOW SERVING</span><h2>คิวปัจจุบัน</h2></div><span class="queue-board-count">'+waiting.length+' คิวรอ</span></div>'+
+        currentBlock+
+        '<div class="queue-board-next-section"><div class="queue-board-section-head queue-board-next-head"><div><span class="queue-board-eyebrow">UP NEXT</span><h3>คิวถัดไป <small>แสดง 4 คิว</small></h3></div></div><div class="queue-board-next-list">'+nextCards+'</div></div>'+
+       '</section>'+
+       '<aside class="queue-board-right">'+
+        '<div class="queue-board-detail-head"><div><span class="queue-board-eyebrow">QUEUE DETAILS</span><h2>รายละเอียดคิว</h2></div><span class="queue-board-live-dot">อัปเดตอัตโนมัติ</span></div>'+
+        '<div class="queue-board-detail-content">'+cardDetail(selected)+'</div>'+
+        '<div class="queue-board-controls"><div class="queue-board-controls-title">ควบคุมการเรียกคิว</div>'+primaryAction+
+         '<button type="button" class="queue-board-action queue-board-action-secondary" data-board-action="skip" '+(canSkip?'':'disabled')+'>'+icon('skip-forward')+' ข้ามคิว'+(selected?' · '+esc(selected.ticket_no):'')+'</button>'+
+         '<div class="queue-board-control-hint">'+(current?.status==='IN_PROGRESS'?'กำลังให้บริการอยู่ เมื่อจบคิว ระบบจะเรียกคิวถัดไปให้อัตโนมัติ':current?.status==='CALLED'?'คิวถูกเรียกแล้ว สามารถเริ่มให้บริการหรือข้ามคิวได้':waiting.length?'เลือกคิวจากรายการ 4 คิวถัดไปเพื่อดูรายละเอียด หรือกดเรียกคิวถัดไป':'ยังไม่มีคิวรอเรียก')+'</div>'+
+        '</div>'+
+       '</aside>'+
+      '</div>'+
+      '<div class="queue-board-bottomline"><span>Q-Online · ระบบจัดการคิว</span><span>แสดงคิวถัดไปสูงสุด 4 คิว</span></div>';
+    shell.querySelector('#queue-board-close').onclick=close;
+    shell.querySelector('#queue-board-refresh').onclick=()=>refresh();
+    shell.querySelector('#queue-board-session').onchange=e=>{selectedSessionId=e.target.value;selectedQueueId=null;render()};
+    shell.querySelectorAll('[data-board-select]').forEach(btn=>btn.onclick=()=>{selectedQueueId=btn.dataset.boardSelect;render()});
+    shell.querySelectorAll('[data-board-action]').forEach(btn=>btn.onclick=()=>runAction(btn.dataset.boardAction,selected,current,waiting));
+  }
+  async function refresh(){
+    if(isRefreshing||closed)return;
+    isRefreshing=true;
+    try{
+      const data=await api('/api/admin/queue');
+      boardData=data;
+      if(selectedQueueId&&!data.queue.some(q=>q.id===selectedQueueId&&(!selectedSessionId||q.live_session_id===selectedSessionId)))selectedQueueId=null;
+      render();
+    }catch(e){toast(e.message,'error')}
+    finally{isRefreshing=false}
+  }
+  async function runAction(action,selected,current,waiting){
+    if(isBusy)return;
+    let target=null,endpoint=null;
+    if(action==='call-next'){target=waiting[0];endpoint='call'}
+    else if(action==='start'){target=current;endpoint='start'}
+    else if(action==='complete'){target=current;endpoint='complete'}
+    else if(action==='skip'){target=selected;endpoint='skip'}
+    if(!target)return;
+    isBusy=true;
+    shell.querySelectorAll('[data-board-action]').forEach(b=>b.disabled=true);
+    try{
+      await api('/api/admin/queue/'+encodeURIComponent(target.id)+'/'+endpoint,{method:'POST',body:'{}'});
+      toast(action==='complete'?'ยืนยันคิวสำเร็จ':action==='skip'?'ข้ามคิวแล้ว':action==='start'?'เริ่มให้บริการแล้ว':'เรียกคิวแล้ว');
+      if(action==='call-next'||action==='start'||action==='complete')selectedQueueId=target.id;
+      else selectedQueueId=null;
+      await refresh();
+    }catch(e){toast(e.message,'error')}
+    finally{isBusy=false;if(!closed)render()}
+  }
+  try{await refresh()}catch(_){}
+  if(!closed){
+    refreshTimer=setInterval(()=>refresh(),3500);
+    await requestFullScreen();
+  }
+}
+
   function renderAdminQueue(d,sessionId){const rows=(d.queue||[]).filter(q=>!sessionId||q.live_session_id===sessionId);const live=rows.filter(q=>['CALLED','IN_PROGRESS'].includes(q.status));const done=rows.filter(q=>['COMPLETED','CANCELLED','SKIPPED','NO_SHOW'].includes(q.status)).slice(0,12);const waiting=rows.filter(q=>['WAITING','CALLED','IN_PROGRESS','PAUSED'].includes(q.status));$('#queue-list').innerHTML=waiting.length?waiting.map(q=>'<div class="queue-card '+(['CALLED','IN_PROGRESS'].includes(q.status)?'current':'')+'"><div class="panel-head"><strong>'+esc(q.ticket_no)+'</strong>'+statusTag(q.status)+'</div><div><strong>'+esc(q.display_name)+'</strong><span class="tiny muted"> · '+esc(q.tiktok_username||'')+'</span></div><div class="tiny muted">'+esc(q.service_name_snapshot)+' · '+money(q.price_satang)+'</div><div class="tiny muted">'+esc(q.question||'')+'</div><div class="queue-actions">'+(q.status==='WAITING'?'<button class="btn btn-secondary" data-qaction="call" data-id="'+q.id+'">เรียกคิว</button>':'')+(q.status==='CALLED'?'<button class="btn btn-primary" data-qaction="start" data-id="'+q.id+'">เริ่มบริการ</button>':'')+(q.status==='IN_PROGRESS'?'<button class="btn btn-primary" data-qaction="complete" data-id="'+q.id+'">จบคิวและเรียกถัดไป</button>':'')+(q.status==='WAITING'||q.status==='CALLED'?'<button class="btn btn-soft" data-qaction="skip" data-id="'+q.id+'">ข้ามคิว</button>':'')+'</div></div>').join(''):'<div class="empty">ไม่มีคิวที่กำลังดำเนินการ</div>';$('#done-list').innerHTML=done.length?done.map(q=>'<div style="padding:11px 0;border-bottom:1px solid var(--line)"><strong>'+esc(q.ticket_no)+'</strong> <span class="tiny muted">'+esc(q.display_name)+'</span><div>'+statusTag(q.status)+'</div>'+(q.status==='SKIPPED'?'<button class="btn btn-soft" data-qaction="call" data-id="'+q.id+'">เรียกคิวกลับ</button>':'')+'</div>').join(''):'<div class="empty">ยังไม่มีรายการ</div>';$('#admin-content').querySelectorAll('[data-qaction]').forEach(b=>b.onclick=async()=>{const action=b.dataset.qaction;const fn=async()=>{await api('/api/admin/queue/'+b.dataset.id+'/'+action,{method:'POST',body:'{}'});toast('อัปเดตคิวแล้ว');adminPage('queue')};if(action==='complete'||action==='skip')confirmModal(action==='complete'?'ยืนยันจบคิว':'ยืนยันข้ามคิว','ระบบจะบันทึกประวัติและอัปเดตลำดับคิว',fn);else try{await fn()}catch(e){toast(e.message,'error')}});}
   function confirmModal(title,desc,fn){openModal(title,'<p class="muted">'+esc(desc)+'</p>','<button class="btn btn-soft" data-cancel>ยกเลิก</button><button class="btn btn-primary" data-confirm>ยืนยัน</button>');$('#modal-root [data-cancel]').onclick=closeModal;$('#modal-root [data-confirm]').onclick=async()=>{const b=$('#modal-root [data-confirm]');b.disabled=true;try{await fn();closeModal()}catch(e){toast(e.message,'error');b.disabled=false}}}
   function rejectPaymentModal(id){openModal('ปฏิเสธหลักฐานการชำระเงิน','<form id="reject-form"><div class="field"><label>เหตุผลในการปฏิเสธ</label><textarea name="reason" required maxlength="255" placeholder="เช่น ยอดเงินไม่ตรง หรือไม่พบรายการเงินเข้า"></textarea></div></form>','<button class="btn btn-soft" data-cancel>ยกเลิก</button><button class="btn btn-danger" data-save>ยืนยันการปฏิเสธ</button>');$('#modal-root [data-cancel]').onclick=closeModal;$('#modal-root [data-save]').onclick=async()=>{try{await api('/api/admin/payments/'+id+'/reject',{method:'POST',body:JSON.stringify({reason:$('#reject-form [name=reason]').value})});toast('ปฏิเสธสลิปแล้ว');closeModal();adminPage('payments')}catch(e){toast(e.message,'error')}}}
