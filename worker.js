@@ -327,7 +327,7 @@ async function verifySlip(r,env,no){
  }
  const q=await ticket(env,{id:b.id,live_session_id:b.live_session_id,public_token:b.public_token});
  await audit(env,"system","SLIP_AUTO_VERIFIED","payment",b.payment_id,{bookingNo:b.booking_no,reference:ref,amountSatang:b.amount_satang,receiverMatched:accountOk});
- return {success:true,status:"PAID",ticketNo:q.ticket_no,message:"ตรวจสอบสลิปจริงสำเร็จ ยอดเงินและบัญชีผู้รับตรงกัน และไม่พบสลิปซ้ำ ยืนยันคิวแล้ว"};
+ return {success:true,status:"PAID",ticketNo:q.ticket_no,message:"ยืนยันคิวสำเร็จ"};
 }
 
 async function adminRoute(r,env,url,path,method){
