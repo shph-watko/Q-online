@@ -123,3 +123,10 @@ body.cards-image-first .card-body{padding-top:14px}
 .tracking-qr-loading,.tracking-qr-error{padding:22px 12px;color:#68737A;font-size:13px;line-height:1.6}
 .tracking-qr-error{color:#976B27}
 @media(max-width:680px){.tracking-qr-card{padding:15px 12px}.tracking-qr-image-wrap{width:min(250px,100%)}}
+
+.payment-result-note{margin:15px 0;padding:15px 16px;border:1px solid #E7C6A0;border-radius:14px;background:#FFF7ED;color:#76501F;line-height:1.6}
+.payment-result-note p{margin:5px 0 0;font-size:13px}
+.tracking-slip-form{width:100%;display:flex;flex-direction:column;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid #E8E5D9;text-align:left}
+.tracking-slip-form .field{margin:0}
+.tracking-slip-form input[type=file]{max-width:100%;font-size:13px}
+.payment-reason{max-width:230px;white-space:normal;line-height:1.45;margin-top:5px}
