@@ -316,10 +316,14 @@ async function publicRoute(r,env,url,path,method){
  const qr=path.match(/^\/api\/payments\/([^/]+)\/qr$/);if(qr&&method==="POST"){const x=await r.json();return j(await makeQr(env,qr[1],String(x.token||"")));}
  const sl=path.match(/^\/api\/payments\/([^/]+)\/slip$/);if(sl&&method==="POST")return j(await verifySlip(r,env,sl[1]));
  const tr=path.match(/^\/api\/queue\/([^/]+)$/);if(tr&&method==="GET"){
-  const token=url.searchParams.get("token")||"",b=await env.DB.prepare("SELECT id,booking_no,service_name_snapshot,status,payment_status,live_session_id,public_token FROM bookings WHERE booking_no=? AND public_token=?").bind(tr[1],token).first();if(!b)throw err("ไม่พบรายการจองหรือ Token ไม่ถูกต้อง",404);
+  const token=url.searchParams.get("token")||"",first=await env.DB.prepare("SELECT id FROM bookings WHERE booking_no=? AND public_token=?").bind(tr[1],token).first();if(!first)throw err("ไม่พบรายการจองหรือ Token ไม่ถูกต้อง",404);
+  await expirePendingBookings(env,first.id);
+  const b=await env.DB.prepare("SELECT id,booking_no,service_name_snapshot,status,live_session_id,public_token FROM bookings WHERE id=?").bind(first.id).first();
+  const p=await env.DB.prepare("SELECT status,expires_at FROM payments WHERE booking_id=?").bind(b.id).first();
   const q=await env.DB.prepare("SELECT ticket_no,status,queue_sequence,called_at,started_at,completed_at FROM queue_tickets WHERE booking_id=?").bind(b.id).first();
-  let ahead=0,duration=10;if(q){const a=await env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE live_session_id=? AND status IN('WAITING','CALLED','IN_PROGRESS') AND queue_sequence<?").bind(b.live_session_id,q.queue_sequence).first();ahead=Number(a?.n||0);const s=await env.DB.prepare("SELECT duration_minutes FROM services WHERE id=(SELECT service_id FROM bookings WHERE id=?)").bind(b.id).first();duration=Number(s?.duration_minutes||10);}
-  return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,bookingStatus:b.status,paymentStatus:b.payment_status,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,queueStatusLabel:q?statusLabel(q.status):b.status,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
+  let ahead=0,duration=10;if(q){const a=await env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE live_session_id=? AND status IN('WAITING','CALLED','IN_PROGRESS') AND queue_sequence<?").bind(b.live_session_id,q.queue_sequence).first();ahead=Number(a?.n||0);const sv=await env.DB.prepare("SELECT duration_minutes FROM services WHERE id=(SELECT service_id FROM bookings WHERE id=?)").bind(b.id).first();duration=Number(sv?.duration_minutes||10);}
+  const awaitingPayment=Boolean(p&&["PENDING_PAYMENT","VERIFYING"].includes(b.status)&&p.status!=="PAID");
+  return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,displayStatus:bookingDisplayStatus(b,q),statusKind:b.status==="EXPIRED"?"expired":awaitingPayment?"payment":q?.status==="COMPLETED"?"completed":"queue",awaitingPayment,paymentExpiresAt:awaitingPayment?p.expires_at:null,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
  }
  return null;
 }
