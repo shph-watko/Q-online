@@ -85,15 +85,15 @@ async function ticket(env,b){
 }
 async function expirePendingBookings(env,bookingId=null){
  const cfg=await readSettings(env),expiryMinutes=Math.min(1440,Math.max(1,Number(cfg.booking_expiry_minutes)||10));
- const base="SELECT b.id AS booking_id,b.booking_no,p.id AS payment_id,q.id AS queue_id FROM bookings b JOIN payments p ON p.booking_id=b.id LEFT JOIN queue_tickets q ON q.booking_id=b.id AND q.status IN('WAITING','CALLED') WHERE b.status IN('PENDING_PAYMENT','VERIFYING') AND p.status IN('PENDING','VERIFYING','REJECTED') AND julianday(COALESCE(p.expires_at,datetime(p.created_at,'+' || ? || ' minutes'))) <= julianday(?)";
+ const base="SELECT b.id AS booking_id,b.booking_no,p.id AS payment_id,q.id AS queue_id FROM bookings b JOIN payments p ON p.booking_id=b.id LEFT JOIN queue_tickets q ON q.booking_id=b.id AND q.status IN('WAITING','CALLED') WHERE b.status IN('PENDING_PAYMENT','VERIFYING') AND p.status IN('PENDING','VERIFYING','REJECTED','DUPLICATE','FAILED') AND julianday(COALESCE(p.expires_at,datetime(p.created_at,'+' || ? || ' minutes'))) <= julianday(?)";
  const query=bookingId?env.DB.prepare(base+" AND b.id=?").bind(expiryMinutes,now(),bookingId):env.DB.prepare(base).bind(expiryMinutes,now());
  const expired=await query.all();let count=0;
  for(const row of expired.results||[]){
   const stamp=now();
   const results=await env.DB.batch([
-   env.DB.prepare("UPDATE queue_tickets SET status='CANCELLED' WHERE booking_id=? AND status IN('WAITING','CALLED') AND EXISTS(SELECT 1 FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.id=? AND b.status IN('PENDING_PAYMENT','VERIFYING') AND p.status IN('PENDING','VERIFYING','REJECTED'))").bind(row.booking_id,row.booking_id),
+   env.DB.prepare("UPDATE queue_tickets SET status='CANCELLED' WHERE booking_id=? AND status IN('WAITING','CALLED') AND EXISTS(SELECT 1 FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.id=? AND b.status IN('PENDING_PAYMENT','VERIFYING') AND p.status IN('PENDING','VERIFYING','REJECTED','DUPLICATE','FAILED'))").bind(row.booking_id,row.booking_id),
    env.DB.prepare("UPDATE bookings SET status='EXPIRED',payment_status='EXPIRED',cancelled_at=?,updated_at=? WHERE id=? AND status IN('PENDING_PAYMENT','VERIFYING')").bind(stamp,stamp,row.booking_id),
-   env.DB.prepare("UPDATE payments SET status='FAILED',rejection_reason='หมดเวลาชำระเงินภายใน 10 นาที',verified_at=? WHERE id=? AND status IN('PENDING','VERIFYING','REJECTED')").bind(stamp,row.payment_id)
+   env.DB.prepare("UPDATE payments SET status='FAILED',rejection_reason='หมดเวลาชำระเงินภายใน 10 นาที',verified_at=? WHERE id=? AND status IN('PENDING','VERIFYING','REJECTED','DUPLICATE','FAILED')").bind(stamp,row.payment_id)
   ]);
   if(Number(results[1]?.meta?.changes||0)){
    if(row.queue_id)await env.DB.prepare("INSERT INTO queue_events(id,queue_ticket_id,event_type,actor,metadata_json,created_at) VALUES(?,?,'PAYMENT_EXPIRED','system',?,?)").bind(id('qevt'),row.queue_id,JSON.stringify({reason:'PAYMENT_TIMEOUT'}),stamp).run();
