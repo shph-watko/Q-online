@@ -11,6 +11,40 @@ const delCookie="qonline_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Ma
 const baht=n=>Number(n||0)/100;
 const err=(m,s=400)=>Object.assign(new Error(m),{status:s});
 const statusLabel=s=>({WAITING:"รอเรียกคิว",CALLED:"กำลังเรียกคิว",IN_PROGRESS:"กำลังให้บริการ",COMPLETED:"เสร็จสิ้น",SKIPPED:"ข้ามคิว",CANCELLED:"ยกเลิก",NO_SHOW:"ไม่มาตามเรียก"}[s]||s);
+const SETTING_DEFAULTS={
+ store_name:"e-Q ดูดวงออนไลน์",store_description:"บริการออนไลน์ผ่าน TikTok Live",
+ contact_phone:"",contact_email:"",tiktok_username:"",tiktok_url:"",line_oa_url:"",
+ queue_prefix:"Q",queue_start_number:"1",max_queue_per_session:"0",booking_advance_minutes:"10080",booking_expiry_minutes:"10",avg_minutes_per_queue:"10",
+ priority_queue_enabled:"0",free_queue_enabled:"1",manual_queue_enabled:"1",require_payment_before_queue:"1",skip_queue_rule:"end",
+ payment_account_name:"",payment_account_number:"",promptpay_msisdn:"",qr_expiry_minutes:"10",verify_amount_enabled:"1",verify_recipient_enabled:"1",verify_duplicate_enabled:"1",refund_policy:"",payment_fee_percent:"0",
+ primary_color:"#F4D03F",secondary_color:"#AED8F0",website_font:"ibm-plex-sans-thai",service_card_style:"standard",show_banner:"1",dark_mode_enabled:"0",show_hero_section:"1",show_sessions_section:"1",show_how_section:"1",
+ session_timeout_minutes:"720",max_login_attempts:"8",login_lockout_minutes:"15",file_access_mode:"private-slips",timezone:"Asia/Bangkok"
+};
+const SETTING_KEYS=Object.keys(SETTING_DEFAULTS);
+const BOOL_SETTING_KEYS=new Set(["priority_queue_enabled","free_queue_enabled","manual_queue_enabled","require_payment_before_queue","verify_amount_enabled","verify_recipient_enabled","verify_duplicate_enabled","show_banner","dark_mode_enabled","show_hero_section","show_sessions_section","show_how_section"]);
+async function readSettings(env){
+ const rows=await env.DB.prepare("SELECT setting_key,setting_value FROM app_settings").all();
+ const settings={...SETTING_DEFAULTS};for(const row of rows.results||[])if(SETTING_KEYS.includes(row.setting_key))settings[row.setting_key]=row.setting_value;
+ return settings;
+}
+async function saveSettingValues(env,values){
+ const statements=[];
+ for(const [key,value] of Object.entries(values))if(SETTING_KEYS.includes(key)){
+  let text=String(value??"");if(BOOL_SETTING_KEYS.has(key))text=["1","true","on","yes"].includes(text.toLowerCase())?"1":"0";
+  statements.push(env.DB.prepare("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES(?,?,?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_at=excluded.updated_at").bind(key,text,now()));
+ }
+ if(statements.length)await env.DB.batch(statements);
+}
+const equalSecret=(provided,expected)=>{
+ const a=new TextEncoder().encode(String(provided||"")),b=new TextEncoder().encode(String(expected||""));let diff=a.length^b.length;
+ for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a[i]||0)^(b[i]||0);return diff===0;
+};
+async function hashPassword(password){
+ const iterations=100000,salt=crypto.getRandomValues(new Uint8Array(16));
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);
+ const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt,iterations,hash:"SHA-256"},key,256);
+ return "pbkdf2$"+iterations+"$"+b64(salt)+"$"+b64(new Uint8Array(bits));
+}
 async function staticFile(env,path){
  const pages=["/","/dashboard","/dashboard/","/services","/booking","/live","/reviews","/help","/contact","/terms","/privacy"];
  const isPage=pages.includes(path)||path.startsWith("/queue/");
@@ -41,9 +75,10 @@ async function auth(r,env){
 async function needAdmin(r,env){const a=await auth(r,env);if(!a)throw err("กรุณาเข้าสู่ระบบผู้ดูแลก่อน",401);return a;}
 async function ticket(env,b){
  const old=await env.DB.prepare("SELECT id,ticket_no,queue_sequence,status FROM queue_tickets WHERE booking_id=?").bind(b.id).first();if(old)return old;
- const s=await env.DB.prepare("UPDATE live_sessions SET queue_counter=queue_counter+1,updated_at=? WHERE id=? AND (max_queue IS NULL OR queue_counter<max_queue) RETURNING queue_counter").bind(now(),b.live_session_id).first();
+ const cfg=await readSettings(env),prefix=String(cfg.queue_prefix||"Q").replace(/[^A-Za-z0-9ก-๙_-]/g,"").slice(0,8)||"Q",start=Math.max(1,Number(cfg.queue_start_number)||1),max=Number(cfg.max_queue_per_session)||0;
+ const s=await env.DB.prepare("UPDATE live_sessions SET queue_counter=queue_counter+1,updated_at=? WHERE id=? AND (max_queue IS NULL OR queue_counter<max_queue) AND (?<=0 OR queue_counter<?) RETURNING queue_counter").bind(now(),b.live_session_id,max,max).first();
  if(!s)throw err("รอบให้บริการเต็มแล้ว",409);
- const n=Number(s.queue_counter),no="Q-"+String(n).padStart(3,"0"),token=b.public_token||b64(crypto.getRandomValues(new Uint8Array(24))),qid=id("ticket");
+ const n=Number(s.queue_counter),no=prefix+"-"+String(n+start-1).padStart(3,"0"),token=b.public_token||b64(crypto.getRandomValues(new Uint8Array(24))),qid=id("ticket");
  await env.DB.prepare("INSERT INTO queue_tickets(id,booking_id,live_session_id,ticket_no,queue_sequence,status,created_at,public_token) VALUES(?,?,?,?,?,'WAITING',?,?)").bind(qid,b.id,b.live_session_id,no,n,now(),token).run();
  await env.DB.prepare("INSERT INTO queue_events(id,queue_ticket_id,event_type,actor,metadata_json,created_at) VALUES(?,?,?,?,?,?)").bind(id("qevt"),qid,"TICKET_CREATED","system",JSON.stringify({ticketNo:no}),now()).run();
  return {id:qid,ticket_no:no,queue_sequence:n,status:"WAITING"};
@@ -87,20 +122,24 @@ async function createBooking(r,env){
  const s=await env.DB.prepare("SELECT * FROM services WHERE id=? AND is_active=1").bind(x.serviceId).first();if(!s)throw err("ไม่พบบริการหรือบริการปิดรับจองแล้ว",404);
  const live=await env.DB.prepare("SELECT * FROM live_sessions WHERE id=? AND booking_open=1 AND status IN('OPEN','LIVE')").bind(x.sessionId).first();if(!live)throw err("รอบให้บริการนี้ปิดรับจองแล้ว",409);
  if(live.booking_closes_at&&new Date(live.booking_closes_at).getTime()<Date.now())throw err("รอบนี้หมดเวลารับจองแล้ว",409);
+ const cfg=await readSettings(env),advanceMinutes=Math.max(0,Number(cfg.booking_advance_minutes)||0);
+ if(advanceMinutes>0&&new Date(live.starts_at).getTime()-Date.now()>advanceMinutes*60000)throw err("ยังไม่เปิดช่วงเวลารับจองของรอบนี้",409);
  const price=s.is_free?0:Number(s.price_satang||0);if(!s.is_free&&price<=0)throw err("ราคาบริการไม่ถูกต้อง");
  const display=String(x.displayName).trim().slice(0,80),handle=String(x.tiktokUsername||"").trim().replace(/^@/,"").slice(0,80),phone=String(x.phone||"").slice(0,30),line=String(x.lineId||"").slice(0,80);
  let c=handle?await env.DB.prepare("SELECT id FROM customers WHERE lower(tiktok_username)=lower(?) LIMIT 1").bind(handle).first():null;
  if(!c&&phone)c=await env.DB.prepare("SELECT id FROM customers WHERE display_name=? AND phone=? LIMIT 1").bind(display,phone).first();
  const cid=c?c.id:id("cus");if(c)await env.DB.prepare("UPDATE customers SET display_name=?,phone=?,line_id=?,updated_at=? WHERE id=?").bind(display,phone,line,now(),cid).run();
  const bid=id("book"),pid=id("pay"),publicToken=b64(crypto.getRandomValues(new Uint8Array(24))),bookingNo="QO-"+new Date().toISOString().slice(2,10).replaceAll("-","")+"-"+crypto.randomUUID().slice(0,4).toUpperCase();
+ if(price===0&&cfg.free_queue_enabled!=="1")throw err("ขณะนี้ปิดรับคิวบริการฟรี",409);
  const bookStatus=price===0?"PAID":"PENDING_PAYMENT";
- const paymentExpiresAt=price===0?null:new Date(Date.now()+10*60*1000).toISOString();
+ const expiryMinutes=Math.min(1440,Math.max(1,Number(cfg.booking_expiry_minutes)||10));
+ const paymentExpiresAt=price===0?null:new Date(Date.now()+expiryMinutes*60*1000).toISOString();
  const stmts=[];
  if(!c)stmts.push(env.DB.prepare("INSERT INTO customers(id,tiktok_username,display_name,phone,line_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").bind(cid,handle,display,phone,line,now(),now()));
  stmts.push(env.DB.prepare("INSERT INTO bookings(id,booking_no,live_session_id,customer_id,service_id,service_name_snapshot,price_satang,question,allow_live_reading,status,created_at,paid_at,updated_at,public_token,idempotency_key,payment_status,contact_line) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(bid,bookingNo,live.id,cid,s.id,s.name,price,String(x.question||"").slice(0,1500),x.allowLiveReading===false?0:1,bookStatus,now(),price===0?now():null,now(),publicToken,idem||null,price===0?"PAID":"UNPAID",line));
  if(price>0)stmts.push(env.DB.prepare("INSERT INTO payments(id,booking_id,amount_satang,provider,status,created_at,expires_at) VALUES(?,?,?,'THUNDER','PENDING',?,?)").bind(pid,bid,price,now(),paymentExpiresAt));
  await env.DB.batch(stmts);
- let ticketNo=null;if(price===0){const q=await ticket(env,{id:bid,live_session_id:live.id,public_token:publicToken});ticketNo=q.ticket_no;}
+ let ticketNo=null;if(price===0||cfg.require_payment_before_queue!=="1"){const q=await ticket(env,{id:bid,live_session_id:live.id,public_token:publicToken});ticketNo=q.ticket_no;}
  await audit(env,"customer","BOOKING_CREATED","booking",bid,{bookingNo,service:s.name,amountSatang:price});
  return {bookingNo,publicToken,amountSatang:price,serviceName:s.name,isFree:price===0,ticketNo,paymentExpiresAt};
 }
@@ -113,10 +152,11 @@ async function makeQr(env,no,token){
  const p=await env.DB.prepare("SELECT * FROM payments WHERE booking_id=?").bind(b.id).first();if(!p)throw err("ไม่พบรายการชำระเงิน",404);
  if(p.status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
  if(p.expires_at&&new Date(p.expires_at).getTime()<=Date.now()){await expirePendingBookings(env,b.id);throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);}
- if(!env.THUNDER_API_KEY||!env.THUNDER_PROMPTPAY_MSISDN)throw err("ระบบสร้าง QR ยังไม่ได้ตั้งค่า Thunder API Key และ PromptPay ID",503);
- const res=await fetch("https://api.thunder.in.th/v1/qr/generate",{method:"POST",headers:{"Authorization":"Bearer "+env.THUNDER_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({type:"PROMPTPAY",msisdn:env.THUNDER_PROMPTPAY_MSISDN,amount:baht(p.amount_satang)})});
+ const promptpay=env.THUNDER_PROMPTPAY_MSISDN||cfg.promptpay_msisdn;
+ if(!env.THUNDER_API_KEY||!promptpay)throw err("ระบบสร้าง QR ยังไม่ได้ตั้งค่า Thunder API Key และ PromptPay ID",503);
+ const res=await fetch("https://api.thunder.in.th/v1/qr/generate",{method:"POST",headers:{"Authorization":"Bearer "+env.THUNDER_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({type:"PROMPTPAY",msisdn:promptpay,amount:baht(p.amount_satang)})});
  const data=await res.json().catch(()=>({}));if(!res.ok||data.status!==200||!data.data?.image||!data.data?.payload)throw err(data.message||"Thunder ไม่สามารถสร้าง QR Code ได้",502);
- const expires=p.expires_at||new Date(new Date(p.created_at).getTime()+10*60*1000).toISOString();
+ const qrMinutes=Math.min(1440,Math.max(1,Number(cfg.qr_expiry_minutes)||10));const qrExpiry=new Date(Date.now()+qrMinutes*60000).toISOString();const expires=p.expires_at&&new Date(p.expires_at).getTime()<new Date(qrExpiry).getTime()?p.expires_at:qrExpiry;
  const mime=data.data.mime||"image/png";
  const imageBytes=Uint8Array.from(atob(data.data.image),c=>c.charCodeAt(0));
  const qrKey="private/payment-qr/"+b.booking_no+"/"+id("qr");
