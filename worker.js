@@ -120,15 +120,15 @@ async function createBooking(r,env){
  const x=await r.json();for(const k of ["serviceId","sessionId","displayName"])if(!String(x[k]||"").trim())throw err("กรุณากรอกข้อมูลที่จำเป็นให้ครบ");
  const idem=String(x.idempotencyKey||"").slice(0,100);
  if(idem){const old=await env.DB.prepare("SELECT b.booking_no,b.public_token,b.price_satang,b.service_name_snapshot,p.expires_at,p.created_at AS payment_created_at FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id WHERE b.idempotency_key=?").bind(idem).first();if(old)return {bookingNo:old.booking_no,publicToken:old.public_token,amountSatang:old.price_satang,serviceName:old.service_name_snapshot,isFree:Number(old.price_satang)===0,paymentExpiresAt:old.expires_at||deadlineFromCreatedAt(old.payment_created_at),reused:true};}
- const s=await env.DB.prepare("SELECT * FROM services WHERE id=? AND is_active=1").bind(x.serviceId).first();if(!s)throw err("ไม่พบบริการหรือบริการปิดรับจองแล้ว",404);
+ const s=await env.DB.prepare("SELECT * FROM services WHERE id=? AND is_active=1 AND deleted_at IS NULL").bind(x.serviceId).first();if(!s)throw err("ไม่พบบริการหรือบริการปิดรับจองแล้ว",404);
  const live=await env.DB.prepare("SELECT * FROM live_sessions WHERE id=? AND booking_open=1 AND status IN('OPEN','LIVE')").bind(x.sessionId).first();if(!live)throw err("รอบให้บริการนี้ปิดรับจองแล้ว",409);
  if(live.booking_closes_at&&new Date(live.booking_closes_at).getTime()<Date.now())throw err("รอบนี้หมดเวลารับจองแล้ว",409);
  const cfg=await readSettings(env),advanceMinutes=Math.max(0,Number(cfg.booking_advance_minutes)||0);
  if(advanceMinutes>0&&new Date(live.starts_at).getTime()-Date.now()>advanceMinutes*60000)throw err("ยังไม่เปิดช่วงเวลารับจองของรอบนี้",409);
  const price=s.is_free?0:Number(s.price_satang||0);if(!s.is_free&&price<=0)throw err("ราคาบริการไม่ถูกต้อง");
  const display=String(x.displayName).trim().slice(0,80),handle=String(x.tiktokUsername||"").trim().replace(/^@/,"").slice(0,80),phone=String(x.phone||"").slice(0,30),line=String(x.lineId||"").slice(0,80);
- let c=handle?await env.DB.prepare("SELECT id FROM customers WHERE lower(tiktok_username)=lower(?) LIMIT 1").bind(handle).first():null;
- if(!c&&phone)c=await env.DB.prepare("SELECT id FROM customers WHERE display_name=? AND phone=? LIMIT 1").bind(display,phone).first();
+ let c=handle?await env.DB.prepare("SELECT id FROM customers WHERE lower(tiktok_username)=lower(?) AND deleted_at IS NULL LIMIT 1").bind(handle).first():null;
+ if(!c&&phone)c=await env.DB.prepare("SELECT id FROM customers WHERE display_name=? AND phone=? AND deleted_at IS NULL LIMIT 1").bind(display,phone).first();
  const cid=c?c.id:id("cus");if(c)await env.DB.prepare("UPDATE customers SET display_name=?,phone=?,line_id=?,updated_at=? WHERE id=?").bind(display,phone,line,now(),cid).run();
  const bid=id("book"),pid=id("pay"),publicToken=b64(crypto.getRandomValues(new Uint8Array(24))),bookingNo="QO-"+new Date().toISOString().slice(2,10).replaceAll("-","")+"-"+crypto.randomUUID().slice(0,4).toUpperCase();
  if(price===0&&cfg.free_queue_enabled!=="1")throw err("ขณะนี้ปิดรับคิวบริการฟรี",409);
@@ -499,7 +499,7 @@ async function adminRoute(r,env,url,path,method){
   await audit(env,actor.actor,"SERVICE_THUMBNAIL_UPDATED","service",service.id,{contentType:file.type,size:file.size});
   return j({success:true,coverUrl:"/api/media/services/"+encodeURIComponent(service.id)});
  }
- if(path==="/api/admin/services"&&method==="GET"){const x=await env.DB.prepare("SELECT * FROM services ORDER BY created_at DESC").all();return j({services:(x.results||[]).map(s=>({...s,coverUrl:s.thumbnail_object_key?"/api/media/services/"+encodeURIComponent(s.id):null}))});}
+ if(path==="/api/admin/services"&&method==="GET"){const x=await env.DB.prepare("SELECT * FROM services WHERE deleted_at IS NULL ORDER BY created_at DESC").all();return j({services:(x.results||[]).map(s=>({...s,coverUrl:s.thumbnail_object_key?"/api/media/services/"+encodeURIComponent(s.id):null}))});}
  if(path==="/api/admin/services"&&method==="POST"){
   const x=await r.json();if(!String(x.name||"").trim())throw err("กรุณาระบุชื่อบริการ");
   const sid=id("svc");await env.DB.prepare("INSERT INTO services(id,name,description,price_satang,duration_minutes,is_free,is_active,created_at,updated_at,slug,questions_limit,is_featured) VALUES(?,?,?,?,?,?,?,?,?,?,?,0)")
@@ -512,7 +512,14 @@ async function adminRoute(r,env,url,path,method){
   .bind(String(x.name||"").trim().slice(0,120),String(x.description||""),Math.max(0,Math.round(Number(x.priceSatang)||0)),Math.max(1,Number(x.durationMinutes)||10),x.isFree?1:0,x.isActive===false?0:1,now(),sm[1]).run();
   await audit(env,actor.actor,"SERVICE_UPDATED","service",sm[1]);return j({success:true});
  }
- if(path==="/api/admin/sessions"&&method==="GET"){const x=await env.DB.prepare("SELECT *,(SELECT COUNT(*) FROM queue_tickets q WHERE q.live_session_id=live_sessions.id) AS booked_count FROM live_sessions ORDER BY starts_at DESC LIMIT 200").all();return j({sessions:x.results||[]});}
+ if(sm&&method==="DELETE"){
+  const service=await env.DB.prepare("SELECT id,name FROM services WHERE id=? AND deleted_at IS NULL").bind(sm[1]).first();
+  if(!service)throw err("ไม่พบบริการ หรือรายการนี้ถูกลบไปแล้ว",404);
+  await env.DB.prepare("UPDATE services SET is_active=0,deleted_at=?,updated_at=? WHERE id=? AND deleted_at IS NULL").bind(now(),now(),sm[1]).run();
+  await audit(env,actor.actor,"SERVICE_SOFT_DELETED","service",sm[1],{name:service.name,bookingHistoryPreserved:true});
+  return j({success:true,message:"ซ่อนบริการแล้ว โดยเก็บประวัติการจองเดิมไว้"});
+ }
+ if(path==="/api/admin/sessions"&&method==="GET"){const x=await env.DB.prepare("SELECT *,(SELECT COUNT(*) FROM queue_tickets q WHERE q.live_session_id=live_sessions.id) AS booked_count FROM live_sessions WHERE deleted_at IS NULL ORDER BY starts_at DESC LIMIT 200").all();return j({sessions:x.results||[]});}
  if(path==="/api/admin/sessions"&&method==="POST"){
   const x=await r.json();if(!String(x.title||"").trim()||!x.startsAt)throw err("กรุณาระบุชื่อรอบและเวลาเริ่ม");
   const sid=id("live");await env.DB.prepare("INSERT INTO live_sessions(id,title,tiktok_handle,live_url,starts_at,max_queue,status,created_at,updated_at,booking_open) VALUES(?,?,?,?,?,?,'OPEN',?,?,1)")
@@ -520,7 +527,23 @@ async function adminRoute(r,env,url,path,method){
   await audit(env,actor.actor,"SESSION_CREATED","live_session",sid);return j({success:true,id:sid},201);
  }
  const lm=path.match(/^\/api\/admin\/sessions\/([^/]+)$/);
- if(lm&&method==="PATCH"){const x=await r.json();await env.DB.prepare("UPDATE live_sessions SET booking_open=?,updated_at=? WHERE id=?").bind(x.bookingOpen?1:0,now(),lm[1]).run();await audit(env,actor.actor,"SESSION_BOOKING_TOGGLE","live_session",lm[1],{bookingOpen:!!x.bookingOpen});return j({success:true});}
+ if(lm&&method==="PATCH"){const x=await r.json();await env.DB.prepare("UPDATE live_sessions SET booking_open=?,updated_at=? WHERE id=? AND deleted_at IS NULL").bind(x.bookingOpen?1:0,now(),lm[1]).run();await audit(env,actor.actor,"SESSION_BOOKING_TOGGLE","live_session",lm[1],{bookingOpen:!!x.bookingOpen});return j({success:true});}
+ if(lm&&method==="DELETE"){
+  const session=await env.DB.prepare("SELECT id,title FROM live_sessions WHERE id=? AND deleted_at IS NULL").bind(lm[1]).first();
+  if(!session)throw err("ไม่พบรอบให้บริการ หรือรอบนี้ถูกลบไปแล้ว",404);
+  const active=await env.DB.prepare("SELECT COUNT(*) AS n FROM queue_tickets WHERE live_session_id=? AND status IN('WAITING','CALLED','IN_PROGRESS','SKIPPED')").bind(lm[1]).first();
+  if(Number(active?.n||0)>0)throw err("ยังมีคิวที่รอเรียก กำลังให้บริการ หรือพักคิวอยู่ กรุณาจัดการคิวเหล่านี้ให้เสร็จก่อนลบรอบ",409);
+  const verifying=await env.DB.prepare("SELECT COUNT(*) AS n FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id WHERE b.live_session_id=? AND (b.status='VERIFYING' OR p.status='VERIFYING')").bind(lm[1]).first();
+  if(Number(verifying?.n||0)>0)throw err("มีรายการที่กำลังตรวจสอบการชำระเงิน กรุณารอผลก่อนลบรอบ",409);
+  const stamp=now(),reason="รอบให้บริการถูกลบโดยผู้ดูแล";
+  await env.DB.batch([
+   env.DB.prepare("UPDATE payments SET status='REJECTED',rejection_reason=?,verified_at=? WHERE status='PENDING' AND booking_id IN (SELECT id FROM bookings WHERE live_session_id=? AND status='PENDING_PAYMENT')").bind(reason,stamp,lm[1]),
+   env.DB.prepare("UPDATE bookings SET status='EXPIRED',payment_status='CANCELLED',cancelled_at=COALESCE(cancelled_at,?),updated_at=? WHERE live_session_id=? AND status='PENDING_PAYMENT'").bind(stamp,stamp,lm[1]),
+   env.DB.prepare("UPDATE live_sessions SET deleted_at=?,booking_open=0,status='CLOSED',updated_at=? WHERE id=? AND deleted_at IS NULL").bind(stamp,stamp,lm[1])
+  ]);
+  await audit(env,actor.actor,"SESSION_SOFT_DELETED","live_session",lm[1],{title:session.title,pendingBookingsExpired:true,completedHistoryPreserved:true});
+  return j({success:true,message:"ซ่อนรอบให้บริการแล้ว ประวัติคิวที่เสร็จสิ้นยังคงอยู่"});
+ }
  if(path==="/api/admin/payments"&&method==="GET"){
   const x=await env.DB.prepare("SELECT p.*,b.booking_no,c.display_name FROM payments p JOIN bookings b ON b.id=p.booking_id JOIN customers c ON c.id=b.customer_id ORDER BY p.created_at DESC LIMIT 500").all();return j({payments:x.results||[]});
  }
@@ -548,7 +571,16 @@ async function adminRoute(r,env,url,path,method){
   await audit(env,actor.actor,"PAYMENT_MANUAL_REJECT","payment",p.id,{reason:x.reason||""});return j({success:true});
  }
  if(path==="/api/admin/customers"&&method==="GET"){
-  const x=await env.DB.prepare("SELECT c.id,c.display_name,c.tiktok_username,c.phone,c.created_at,COUNT(DISTINCT b.id) booking_count,COALESCE(SUM(CASE WHEN p.status='PAID' THEN p.amount_satang ELSE 0 END),0) total_spend FROM customers c LEFT JOIN bookings b ON b.customer_id=c.id LEFT JOIN payments p ON p.booking_id=b.id GROUP BY c.id ORDER BY c.created_at DESC LIMIT 500").all();return j({customers:x.results||[]});
+  const x=await env.DB.prepare("SELECT c.id,c.display_name,c.tiktok_username,c.phone,c.created_at,COUNT(DISTINCT b.id) booking_count,COALESCE(SUM(CASE WHEN p.status='PAID' THEN p.amount_satang ELSE 0 END),0) total_spend FROM customers c LEFT JOIN bookings b ON b.customer_id=c.id LEFT JOIN payments p ON p.booking_id=b.id WHERE c.deleted_at IS NULL GROUP BY c.id ORDER BY c.created_at DESC LIMIT 500").all();return j({customers:x.results||[]});
+ }
+ const customerDeleteId=path.startsWith("/api/admin/customers/")?path.slice("/api/admin/customers/".length):"";
+ if(customerDeleteId&&method==="DELETE"){
+  const customer=await env.DB.prepare("SELECT id,display_name FROM customers WHERE id=? AND deleted_at IS NULL").bind(customerDeleteId).first();
+  if(!customer)throw err("ไม่พบลูกค้า หรือรายการนี้ถูกลบไปแล้ว",404);
+  const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM bookings WHERE customer_id=?").bind(customer.id).first();
+  await env.DB.prepare("UPDATE customers SET deleted_at=?,updated_at=? WHERE id=? AND deleted_at IS NULL").bind(now(),now(),customer.id).run();
+  await audit(env,actor.actor,"CUSTOMER_SOFT_DELETED","customer",customer.id,{displayName:customer.display_name,bookingHistoryCount:Number(count?.n||0),bookingHistoryPreserved:true});
+  return j({success:true,message:"ซ่อนข้อมูลลูกค้าแล้ว โดยเก็บประวัติการจองและการชำระเงินเดิมไว้"});
  }
  const qm=path.match(/^\/api\/admin\/queue\/([^/]+)\/(call|start|complete|skip)$/);
  if(qm&&method==="POST"){
@@ -608,10 +640,10 @@ async function publicRoute(r,env,url,path,method){
   return new Response(object.body,{headers:{"content-type":object.httpMetadata?.contentType||"application/octet-stream","cache-control":"public, max-age=3600","x-content-type-options":"nosniff","content-disposition":"inline"}});
  }
  if(path==="/api/services"&&method==="GET"){
-  const x=await env.DB.prepare("SELECT s.id,s.name,s.slug,s.description,s.price_satang,s.duration_minutes,s.is_free,s.is_featured,s.thumbnail_object_key,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.is_active=1 ORDER BY s.is_featured DESC,s.created_at DESC").all();return j({services:(x.results||[]).map(s=>({...s,coverUrl:s.thumbnail_object_key?"/api/media/services/"+encodeURIComponent(s.id):null}))});
+  const x=await env.DB.prepare("SELECT s.id,s.name,s.slug,s.description,s.price_satang,s.duration_minutes,s.is_free,s.is_featured,s.thumbnail_object_key,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.is_active=1 AND s.deleted_at IS NULL ORDER BY s.is_featured DESC,s.created_at DESC").all();return j({services:(x.results||[]).map(s=>({...s,coverUrl:s.thumbnail_object_key?"/api/media/services/"+encodeURIComponent(s.id):null}))});
  }
  if(path==="/api/sessions"&&method==="GET"){
-  const x=await env.DB.prepare("SELECT s.id,s.title,s.live_url,s.starts_at,s.booking_closes_at,s.max_queue,s.status,s.queue_counter,s.booking_open,(SELECT COUNT(*) FROM queue_tickets q WHERE q.live_session_id=s.id AND q.status<>'CANCELLED') booked_count FROM live_sessions s WHERE s.booking_open=1 AND s.status IN('OPEN','LIVE') AND (s.booking_closes_at IS NULL OR s.booking_closes_at>?) ORDER BY s.starts_at LIMIT 30").bind(now()).all();return j({sessions:x.results||[]});
+  const x=await env.DB.prepare("SELECT s.id,s.title,s.live_url,s.starts_at,s.booking_closes_at,s.max_queue,s.status,s.queue_counter,s.booking_open,(SELECT COUNT(*) FROM queue_tickets q WHERE q.live_session_id=s.id AND q.status<>'CANCELLED') booked_count FROM live_sessions s WHERE s.booking_open=1 AND s.deleted_at IS NULL AND s.status IN('OPEN','LIVE') AND (s.booking_closes_at IS NULL OR s.booking_closes_at>?) ORDER BY s.starts_at LIMIT 30").bind(now()).all();return j({sessions:x.results||[]});
  }
  if(path==="/api/bookings"&&method==="POST")return j(await createBooking(r,env),201);
  const qr=path.match(/^\/api\/payments\/([^/]+)\/qr$/);if(qr&&method==="POST"){const x=await r.json();return j(await makeQr(env,qr[1],String(x.token||"")));}
