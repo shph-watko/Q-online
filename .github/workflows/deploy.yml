@@ -51,4 +51,7 @@ jobs:
           npx wrangler r2 object put fortune-queue-assets/site/assets/app.js \
             --file public/assets/app.js --content-type "text/javascript; charset=utf-8" --remote
 
+          npx wrangler r2 object put fortune-queue-assets/site/assets/settings.js \
+            --file public/assets/settings.js --content-type "text/javascript; charset=utf-8" --remote
+
           npx wrangler deploy
