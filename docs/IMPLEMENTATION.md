@@ -100,3 +100,16 @@ Admin (requires HttpOnly session cookie):
 - The customer can continue to check the booking later using the same booking number and private tracking token; the status is retained and shown as cancelled due to timeout.
 - The tracking page displays a `MM:SS` countdown and calls the tracking API at zero.
 - A Cloudflare Cron Trigger runs the expiry sweep every minute so bookings are also cancelled when the customer closes the page.
+
+
+## Admin system settings
+
+The `/dashboard` Settings area is divided into five working sections:
+
+- 17.1 General store profile, contact channels, logo and favicon.
+- 17.2 Queue numbering, limits, advance-booking window, expiry, estimated service time and queue flags.
+- 17.3 Receiving account, PromptPay ID, QR expiry, verification switches, refund policy, fee and Thunder secret status.
+- 17.4 Theme colors, font, service-card style, banner, page sections and dark-mode flag.
+- 17.5 Admin passcode change, session duration, login lockout, active sessions, login history, secret guidance and private file access.
+
+Settings are stored in D1 `app_settings`; uploaded logo, favicon and banner files are stored in R2. Worker Secrets are not readable by the application and must be managed in the Cloudflare dashboard. The new settings page is served as `/assets/settings.js`.
