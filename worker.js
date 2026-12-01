@@ -6,7 +6,7 @@ const deadlineFromCreatedAt=value=>{if(!value)return null;const raw=String(value
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/g,"");
 const sha=async s=>b64(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)));
 const cookie=(r,n)=>((r.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(n+"="))||"").slice(n.length+1);
-const setCookie=v=>"qonline_session="+v+"; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200";
+const setCookie=(v,minutes=720)=>"qonline_session="+v+"; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age="+Math.max(300,Number(minutes)*60);
 const delCookie="qonline_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0";
 const baht=n=>Number(n||0)/100;
 const err=(m,s=400)=>Object.assign(new Error(m),{status:s});
@@ -218,7 +218,7 @@ async function adminRoute(r,env,url,path,method){
   const sessionMinutes=Math.min(10080,Math.max(5,Number(cfg.session_timeout_minutes)||720)),token=b64(crypto.getRandomValues(new Uint8Array(32))),session=id("sess");
   await env.DB.prepare("INSERT INTO admin_sessions(id,token_hash,expires_at,created_at,user_agent,ip_hash) VALUES(?,?,?,?,?,?)").bind(session,await sha(token),new Date(Date.now()+sessionMinutes*60000).toISOString(),now(),String(r.headers.get("User-Agent")||"").slice(0,255),ip).run();
   await audit(env,"admin","ADMIN_LOGIN","session",session);
-  return j({success:true},200,{"set-cookie":setCookie(token)});
+  return j({success:true},200,{"set-cookie":setCookie(token,sessionMinutes)});
  }
  if(path==="/api/admin/logout"&&method==="POST"){
   const token=cookie(r,"qonline_session");if(token)await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash=?").bind(await sha(token)).run();
