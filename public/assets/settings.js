@@ -7,11 +7,11 @@
     const cfg=response.settings||{},media=response.media||{},secret=response.secretStatus||{};
     let active='general';
     const tabs=[
-      ['general','store','17.1 ตั้งค่าทั่วไป'],
-      ['queue','list','17.2 ตั้งค่ารอบและคิว'],
-      ['finance','wallet','17.3 ตั้งค่าการเงิน'],
-      ['website','image','17.4 ตั้งค่าหน้าตาเว็บไซต์'],
-      ['security','shield','17.5 ตั้งค่าความปลอดภัย']
+      ['general','store','ตั้งค่าทั่วไป'],
+      ['queue','list','ตั้งค่ารอบและคิว'],
+      ['finance','wallet','ตั้งค่าการเงิน'],
+      ['website','image','ตั้งค่าหน้าตาเว็บไซต์'],
+      ['security','shield','ตั้งค่าความปลอดภัย']
     ];
     const schema={
       general:[
