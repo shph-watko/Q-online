@@ -50,7 +50,7 @@ async function ticket(env,b){
 async function createBooking(r,env){
  const x=await r.json();for(const k of ["serviceId","sessionId","displayName"])if(!String(x[k]||"").trim())throw err("กรุณากรอกข้อมูลที่จำเป็นให้ครบ");
  const idem=String(x.idempotencyKey||"").slice(0,100);
- if(idem){const old=await env.DB.prepare("SELECT booking_no,public_token,price_satang,service_name_snapshot FROM bookings WHERE idempotency_key=?").bind(idem).first();if(old)return {bookingNo:old.booking_no,publicToken:old.public_token,amountSatang:old.price_satang,serviceName:old.service_name_snapshot,isFree:Number(old.price_satang)===0,reused:true};}
+ if(idem){const old=await env.DB.prepare("SELECT b.booking_no,b.public_token,b.price_satang,b.service_name_snapshot,p.expires_at FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id WHERE b.idempotency_key=?").bind(idem).first();if(old)return {bookingNo:old.booking_no,publicToken:old.public_token,amountSatang:old.price_satang,serviceName:old.service_name_snapshot,isFree:Number(old.price_satang)===0,paymentExpiresAt:old.expires_at||null,reused:true};}
  const s=await env.DB.prepare("SELECT * FROM services WHERE id=? AND is_active=1").bind(x.serviceId).first();if(!s)throw err("ไม่พบบริการหรือบริการปิดรับจองแล้ว",404);
  const live=await env.DB.prepare("SELECT * FROM live_sessions WHERE id=? AND booking_open=1 AND status IN('OPEN','LIVE')").bind(x.sessionId).first();if(!live)throw err("รอบให้บริการนี้ปิดรับจองแล้ว",409);
  if(live.booking_closes_at&&new Date(live.booking_closes_at).getTime()<Date.now())throw err("รอบนี้หมดเวลารับจองแล้ว",409);
@@ -61,14 +61,15 @@ async function createBooking(r,env){
  const cid=c?c.id:id("cus");if(c)await env.DB.prepare("UPDATE customers SET display_name=?,phone=?,line_id=?,updated_at=? WHERE id=?").bind(display,phone,line,now(),cid).run();
  const bid=id("book"),pid=id("pay"),publicToken=b64(crypto.getRandomValues(new Uint8Array(24))),bookingNo="QO-"+new Date().toISOString().slice(2,10).replaceAll("-","")+"-"+crypto.randomUUID().slice(0,4).toUpperCase();
  const bookStatus=price===0?"PAID":"PENDING_PAYMENT";
+ const paymentExpiresAt=price===0?null:new Date(Date.now()+10*60*1000).toISOString();
  const stmts=[];
  if(!c)stmts.push(env.DB.prepare("INSERT INTO customers(id,tiktok_username,display_name,phone,line_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").bind(cid,handle,display,phone,line,now(),now()));
  stmts.push(env.DB.prepare("INSERT INTO bookings(id,booking_no,live_session_id,customer_id,service_id,service_name_snapshot,price_satang,question,allow_live_reading,status,created_at,paid_at,updated_at,public_token,idempotency_key,payment_status,contact_line) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(bid,bookingNo,live.id,cid,s.id,s.name,price,String(x.question||"").slice(0,1500),x.allowLiveReading===false?0:1,bookStatus,now(),price===0?now():null,now(),publicToken,idem||null,price===0?"PAID":"UNPAID",line));
- if(price>0)stmts.push(env.DB.prepare("INSERT INTO payments(id,booking_id,amount_satang,provider,status,created_at) VALUES(?,?,?,'THUNDER','PENDING',?)").bind(pid,bid,price,now()));
+ if(price>0)stmts.push(env.DB.prepare("INSERT INTO payments(id,booking_id,amount_satang,provider,status,created_at,expires_at) VALUES(?,?,?,'THUNDER','PENDING',?,?)").bind(pid,bid,price,now(),paymentExpiresAt));
  await env.DB.batch(stmts);
  let ticketNo=null;if(price===0){const q=await ticket(env,{id:bid,live_session_id:live.id,public_token:publicToken});ticketNo=q.ticket_no;}
  await audit(env,"customer","BOOKING_CREATED","booking",bid,{bookingNo,service:s.name,amountSatang:price});
- return {bookingNo,publicToken,amountSatang:price,serviceName:s.name,isFree:price===0,ticketNo};
+ return {bookingNo,publicToken,amountSatang:price,serviceName:s.name,isFree:price===0,ticketNo,paymentExpiresAt};
 }
 async function makeQr(env,no,token){
  const b=await env.DB.prepare("SELECT * FROM bookings WHERE booking_no=? AND public_token=?").bind(no,token).first();if(!b)throw err("ไม่พบรายการจอง",404);
