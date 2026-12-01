@@ -38,7 +38,7 @@ Set these through Cloudflare Dashboard > Workers & Pages > q-online > Settings >
 - `THUNDER_PROMPTPAY_MSISDN`: PromptPay recipient configured for the merchant account.
 - `PAYMENT_QR_TTL_MINUTES`: optional QR expiry in minutes (default 10).
 
-The application checks the D1 `app_settings.admin_password_hash` value first, then the Worker secret `ADMIN_PASSWORD_HASH`.
+The application checks the Worker secret `ADMIN_PASSWORD_HASH` first, then the legacy D1 `app_settings.admin_password_hash` value. Use the repository helper (`npm run admin:hash`) to generate a PBKDF2-SHA256 value using 100,000 iterations, which is the maximum supported by the current Cloudflare Workers Web Crypto runtime. Add the generated value as a Worker Secret named `ADMIN_PASSWORD_HASH`; it overrides the legacy D1 value. A legacy hash with a higher iteration count is rejected with a setup message rather than causing a Web Crypto exception.
 
 The current connected deployment does not yet have the Thunder merchant credentials. QR creation will return a configuration error until both Thunder values have been supplied. Uploaded slips can be marked for manual review when the API key is absent.
 
