@@ -441,6 +441,15 @@ async function adminRoute(r,env,url,path,method){
   await audit(env,actor.actor,"SETTINGS_MEDIA_UPDATED","settings",type,{size:file.size,type:file.type});
   return j({success:true,url:"/api/media/settings/"+type});
  }
+ if(settingsMedia&&method==="DELETE"&&settingsMedia[1]==="banner"){
+  const settingKey="banner_object_key";
+  const old=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key=?").bind(settingKey).first();
+  if(!old?.setting_value)return j({success:true,deleted:false,message:"ไม่มีภาพ Banner"});
+  await env.DB.prepare("UPDATE app_settings SET setting_value='',updated_at=? WHERE setting_key=?").bind(now(),settingKey).run();
+  if(old.setting_value.startsWith("public/settings/banner/"))await env.ASSETS.delete(old.setting_value).catch(()=>{});
+  await audit(env,actor.actor,"SETTINGS_MEDIA_DELETED","settings","banner",{objectRemoved:true});
+  return j({success:true,deleted:true,message:"ลบภาพ Banner แล้ว"});
+ }
 
  if(path==="/api/admin/dashboard"&&method==="GET"){
   const [a,b,c,d,e]=await Promise.all([
