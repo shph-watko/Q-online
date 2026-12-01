@@ -268,6 +268,9 @@ async function verifySlip(r,env,no){
  const errorCode=String(result?.error?.code||result?.code||"").toUpperCase();
  const errorMessage=String(result?.error?.message||result?.message||"");
  if(!vr.ok||result?.success!==true||!result?.data){
+  if(errorCode==="SLIP_PENDING"){
+   return finishFailure({paymentStatus:"FAILED",fingerprintStatus:"ERROR",reason:"ธนาคารกรุงเทพยังส่งข้อมูลธุรกรรมมาไม่ครบ กรุณารอประมาณ 5 นาทีแล้วส่งสลิปเดิมเพื่อตรวจสอบอีกครั้ง",result});
+  }
   if(/DUPLICATE|ALREADY.*USED|ALREADY.*VERIFIED|สลิปซ้ำ/i.test(errorCode+" "+errorMessage)){
    return finishFailure({paymentStatus:"DUPLICATE",fingerprintStatus:"DUPLICATE",reason:"Thunder ตรวจพบว่าสลิปนี้ถูกใช้ไปแล้ว ไม่สามารถนำมาชำระซ้ำได้",result,duplicateChecked:1});
   }
