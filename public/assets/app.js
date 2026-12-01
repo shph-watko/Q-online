@@ -142,7 +142,39 @@ function dashboardLogin(){app.innerHTML='<div class="admin-login"><div class="lo
       else if(page==='reports'){const d=await api('/api/admin/dashboard');root.innerHTML='<section class="panel"><div class="panel-head"><h3>สรุปรายได้และการให้บริการ</h3></div><div class="stats-grid"><div class="stat-card"><span>รายได้วันนี้</span><strong>'+money(d.todayRevenue||0)+'</strong></div><div class="stat-card"><span>คิวสำเร็จวันนี้</span><strong>'+Number(d.completedToday||0)+'</strong></div><div class="stat-card"><span>คิวฟรีวันนี้</span><strong>'+Number(d.freeToday||0)+'</strong></div><div class="stat-card"><span>รายการรอตรวจ</span><strong>'+Number(d.verifyingPayments||0)+'</strong></div></div><div class="divider"></div><button class="btn btn-secondary" id="export-bookings">ส่งออกรายการจอง CSV</button></section>';$('#export-bookings').onclick=async()=>{const data=await api('/api/admin/bookings');const rows=[['booking_no','display_name','service','amount_satang','payment_status','created_at'],...data.bookings.map(b=>[b.booking_no,b.display_name,b.service_name_snapshot,b.price_satang,b.payment_status,b.created_at])];const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download='q-online-bookings.csv';a.click();URL.revokeObjectURL(a.href)}}
       else if(page==='settings'){await window.QOnlineSettings.render(root)}
     }catch(e){root.innerHTML='<section class="panel"><div class="empty">'+esc(e.message)+'</div></section>'}}
-  function statusTag(s){const v=String(s||'');let cls='gray';if(['PAID','COMPLETED','ACTIVE','APPROVED'].includes(v))cls='ok';else if(['WAITING','PENDING','PENDING_PAYMENT','VERIFYING','CALLED'].includes(v))cls='wait';else if(['IN_PROGRESS','LIVE'].includes(v))cls='info';else if(['FAILED','REJECTED','CANCELLED','EXPIRED'].includes(v))cls='bad';return '<span class="status '+cls+'">'+esc(v)+'</span>'}
+  function statusTag(s){
+    const v=String(s||'');
+    const labels={
+      PAID:'ชำระเงินแล้ว',
+      UNPAID:'ยังไม่ชำระเงิน',
+      PENDING:'รอดำเนินการ',
+      PENDING_PAYMENT:'รอชำระเงิน',
+      VERIFYING:'กำลังตรวจสอบ',
+      APPROVED:'อนุมัติแล้ว',
+      REJECTED:'ปฏิเสธแล้ว',
+      FAILED:'ไม่สำเร็จ',
+      EXPIRED:'หมดอายุ',
+      WAITING:'รอเรียกคิว',
+      CALLED:'เรียกคิวแล้ว',
+      IN_PROGRESS:'กำลังให้บริการ',
+      COMPLETED:'เสร็จสิ้น',
+      SKIPPED:'ข้ามคิว',
+      PAUSED:'พักคิว',
+      NO_SHOW:'ไม่มาตามคิว',
+      CANCELLED:'ยกเลิกแล้ว',
+      ACTIVE:'เปิดใช้งาน',
+      INACTIVE:'ปิดใช้งาน',
+      OPEN:'เปิดรับจอง',
+      CLOSED:'ปิดรับจอง',
+      LIVE:'กำลังถ่ายทอดสด'
+    };
+    let cls='gray';
+    if(['PAID','COMPLETED','ACTIVE','APPROVED','OPEN'].includes(v))cls='ok';
+    else if(['WAITING','PENDING','PENDING_PAYMENT','VERIFYING','CALLED','UNPAID'].includes(v))cls='wait';
+    else if(['IN_PROGRESS','LIVE'].includes(v))cls='info';
+    else if(['FAILED','REJECTED','CANCELLED','EXPIRED','INACTIVE','CLOSED','NO_SHOW'].includes(v))cls='bad';
+    return '<span class="status '+cls+'">'+esc(labels[v]||v)+'</span>';
+  }
   function renderAdminQueue(d,sessionId){const rows=(d.queue||[]).filter(q=>!sessionId||q.live_session_id===sessionId);const live=rows.filter(q=>['CALLED','IN_PROGRESS'].includes(q.status));const done=rows.filter(q=>['COMPLETED','CANCELLED','SKIPPED','NO_SHOW'].includes(q.status)).slice(0,12);const waiting=rows.filter(q=>['WAITING','CALLED','IN_PROGRESS','PAUSED'].includes(q.status));$('#queue-list').innerHTML=waiting.length?waiting.map(q=>'<div class="queue-card '+(['CALLED','IN_PROGRESS'].includes(q.status)?'current':'')+'"><div class="panel-head"><strong>'+esc(q.ticket_no)+'</strong>'+statusTag(q.status)+'</div><div><strong>'+esc(q.display_name)+'</strong><span class="tiny muted"> · '+esc(q.tiktok_username||'')+'</span></div><div class="tiny muted">'+esc(q.service_name_snapshot)+' · '+money(q.price_satang)+'</div><div class="tiny muted">'+esc(q.question||'')+'</div><div class="queue-actions">'+(q.status==='WAITING'?'<button class="btn btn-secondary" data-qaction="call" data-id="'+q.id+'">เรียกคิว</button>':'')+(q.status==='CALLED'?'<button class="btn btn-primary" data-qaction="start" data-id="'+q.id+'">เริ่มบริการ</button>':'')+(q.status==='IN_PROGRESS'?'<button class="btn btn-primary" data-qaction="complete" data-id="'+q.id+'">จบคิวและเรียกถัดไป</button>':'')+(q.status==='WAITING'||q.status==='CALLED'?'<button class="btn btn-soft" data-qaction="skip" data-id="'+q.id+'">ข้ามคิว</button>':'')+'</div></div>').join(''):'<div class="empty">ไม่มีคิวที่กำลังดำเนินการ</div>';$('#done-list').innerHTML=done.length?done.map(q=>'<div style="padding:11px 0;border-bottom:1px solid var(--line)"><strong>'+esc(q.ticket_no)+'</strong> <span class="tiny muted">'+esc(q.display_name)+'</span><div>'+statusTag(q.status)+'</div>'+(q.status==='SKIPPED'?'<button class="btn btn-soft" data-qaction="call" data-id="'+q.id+'">เรียกคิวกลับ</button>':'')+'</div>').join(''):'<div class="empty">ยังไม่มีรายการ</div>';$('#admin-content').querySelectorAll('[data-qaction]').forEach(b=>b.onclick=async()=>{const action=b.dataset.qaction;const fn=async()=>{await api('/api/admin/queue/'+b.dataset.id+'/'+action,{method:'POST',body:'{}'});toast('อัปเดตคิวแล้ว');adminPage('queue')};if(action==='complete'||action==='skip')confirmModal(action==='complete'?'ยืนยันจบคิว':'ยืนยันข้ามคิว','ระบบจะบันทึกประวัติและอัปเดตลำดับคิว',fn);else try{await fn()}catch(e){toast(e.message,'error')}});}
   function confirmModal(title,desc,fn){openModal(title,'<p class="muted">'+esc(desc)+'</p>','<button class="btn btn-soft" data-cancel>ยกเลิก</button><button class="btn btn-primary" data-confirm>ยืนยัน</button>');$('#modal-root [data-cancel]').onclick=closeModal;$('#modal-root [data-confirm]').onclick=async()=>{const b=$('#modal-root [data-confirm]');b.disabled=true;try{await fn();closeModal()}catch(e){toast(e.message,'error');b.disabled=false}}}
   function rejectPaymentModal(id){openModal('ปฏิเสธหลักฐานการชำระเงิน','<form id="reject-form"><div class="field"><label>เหตุผลในการปฏิเสธ</label><textarea name="reason" required maxlength="255" placeholder="เช่น ยอดเงินไม่ตรง หรือไม่พบรายการเงินเข้า"></textarea></div></form>','<button class="btn btn-soft" data-cancel>ยกเลิก</button><button class="btn btn-danger" data-save>ยืนยันการปฏิเสธ</button>');$('#modal-root [data-cancel]').onclick=closeModal;$('#modal-root [data-save]').onclick=async()=>{try{await api('/api/admin/payments/'+id+'/reject',{method:'POST',body:JSON.stringify({reason:$('#reject-form [name=reason]').value})});toast('ปฏิเสธสลิปแล้ว');closeModal();adminPage('payments')}catch(e){toast(e.message,'error')}}}
