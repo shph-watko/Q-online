@@ -392,3 +392,7 @@ body.cards-image-first .card-body{padding-top:14px}
   .queue-board-controls{flex:0 0 auto;margin-top:5px;padding-top:5px}
   .queue-board-action{min-height:32px}
 }
+
+.btn-booking-delete{white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.btn-booking-delete svg{width:15px;height:15px}
+.btn-booking-delete:disabled{opacity:.4;cursor:not-allowed}
