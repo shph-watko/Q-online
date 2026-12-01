@@ -452,17 +452,25 @@ async function adminRoute(r,env,url,path,method){
  }
 
  if(path==="/api/admin/dashboard"&&method==="GET"){
-  const [a,b,c,d,e]=await Promise.all([
-   env.DB.prepare("SELECT COUNT(*) n FROM bookings WHERE date(created_at)=date('now')").first(),
+  const todayDate=new Date(Date.now()+7*60*60*1000).toISOString().slice(0,10);
+  const requestedDate=url.searchParams.get("date")||todayDate;
+  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(requestedDate))throw err("รูปแบบวันที่ไม่ถูกต้อง",400);
+  const utcMidnight=Date.parse(requestedDate+"T00:00:00.000Z");
+  if(!Number.isFinite(utcMidnight)||new Date(utcMidnight).toISOString().slice(0,10)!==requestedDate)throw err("รูปแบบวันที่ไม่ถูกต้อง",400);
+  if(requestedDate>todayDate)throw err("ไม่สามารถดูข้อมูลวันที่ในอนาคตได้",400);
+  const dayStart=new Date(utcMidnight-7*60*60*1000).toISOString();
+  const dayEnd=new Date(utcMidnight+24*60*60*1000-7*60*60*1000).toISOString();
+  const [a,b,c,d,e,done,free,recent]=await Promise.all([
+   env.DB.prepare("SELECT COUNT(*) n FROM bookings WHERE deleted_at IS NULL AND created_at>=? AND created_at<?").bind(dayStart,dayEnd).first(),
    env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE status='WAITING'").first(),
    env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE status='IN_PROGRESS'").first(),
-   env.DB.prepare("SELECT COALESCE(SUM(amount_satang),0) n FROM payments WHERE status='PAID' AND date(paid_at)=date('now')").first(),
-   env.DB.prepare("SELECT COUNT(*) n FROM payments WHERE status='VERIFYING'").first()
+   env.DB.prepare("SELECT COALESCE(SUM(amount_satang),0) n FROM payments WHERE status='PAID' AND paid_at>=? AND paid_at<?").bind(dayStart,dayEnd).first(),
+   env.DB.prepare("SELECT COUNT(*) n FROM payments WHERE status='VERIFYING'").first(),
+   env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE status='COMPLETED' AND completed_at>=? AND completed_at<?").bind(dayStart,dayEnd).first(),
+   env.DB.prepare("SELECT COUNT(*) n FROM bookings WHERE deleted_at IS NULL AND price_satang=0 AND created_at>=? AND created_at<?").bind(dayStart,dayEnd).first(),
+   env.DB.prepare("SELECT q.ticket_no,q.status AS queue_status,c.display_name,b.service_name_snapshot FROM queue_tickets q JOIN bookings b ON b.id=q.booking_id JOIN customers c ON c.id=b.customer_id WHERE b.deleted_at IS NULL AND q.created_at>=? AND q.created_at<? ORDER BY q.created_at DESC LIMIT 8").bind(dayStart,dayEnd).all()
   ]);
-  const done=await env.DB.prepare("SELECT COUNT(*) n FROM queue_tickets WHERE status='COMPLETED' AND date(completed_at)=date('now')").first();
-  const free=await env.DB.prepare("SELECT COUNT(*) n FROM bookings WHERE price_satang=0 AND date(created_at)=date('now')").first();
-  const recent=await env.DB.prepare("SELECT q.ticket_no,q.status AS queue_status,c.display_name,b.service_name_snapshot FROM queue_tickets q JOIN bookings b ON b.id=q.booking_id JOIN customers c ON c.id=b.customer_id ORDER BY q.created_at DESC LIMIT 8").all();
-  return j({todayBookings:Number(a?.n||0),waiting:Number(b?.n||0),inService:Number(c?.n||0),todayRevenue:Number(d?.n||0),verifyingPayments:Number(e?.n||0),completedToday:Number(done?.n||0),freeToday:Number(free?.n||0),recentQueue:recent.results||[]});
+  return j({todayDate,selectedDate:requestedDate,isToday:requestedDate===todayDate,todayBookings:Number(a?.n||0),waiting:Number(b?.n||0),inService:Number(c?.n||0),todayRevenue:Number(d?.n||0),verifyingPayments:Number(e?.n||0),completedToday:Number(done?.n||0),freeToday:Number(free?.n||0),recentQueue:recent.results||[]});
  }
  if(path==="/api/admin/queue"&&method==="GET"){
   const [q,s]=await Promise.all([
