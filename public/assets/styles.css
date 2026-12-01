@@ -402,3 +402,6 @@ body.cards-image-first .card-body{padding-top:14px}
 .btn-danger{background:#FFF0E7!important;border:1px solid #F0D6C5!important;color:#8C5A34!important}
 .btn-danger svg{width:15px;height:15px}
 @media(max-width:700px){.booking-actions{gap:5px}.booking-actions .btn{padding:8px 10px;font-size:12px}}
+
+.payment-actions,.booking-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.payment-actions .btn,.booking-actions .btn{white-space:nowrap}
