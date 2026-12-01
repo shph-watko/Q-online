@@ -283,7 +283,7 @@ async function verifySlip(r,env,no){
   return finishFailure({paymentStatus:"DUPLICATE",fingerprintStatus:"DUPLICATE",reason:"Thunder ตรวจพบสลิปซ้ำ ธุรกรรมนี้ถูกใช้หรือเคยตรวจสอบแล้ว",result,reference:null,amountMatched:amountOk?1:0,receiverMatched:accountOk?1:0,duplicateChecked:1});
  }
  if(ref){
-  const used=await env.DB.prepare("SELECT payment_id FROM slip_fingerprints WHERE provider_reference=? AND slip_hash<>?").bind(ref,hash).first();
+  const used=await env.DB.prepare("SELECT payment_id FROM slip_fingerprints WHERE provider_reference=? AND slip_hash<>? UNION SELECT payment_id FROM slip_verifications WHERE provider_reference=? AND payment_id<>? LIMIT 1").bind(ref,hash,ref,b.payment_id).first();
   if(used){
    return finishFailure({paymentStatus:"DUPLICATE",fingerprintStatus:"DUPLICATE",reason:"เลขอ้างอิงธุรกรรมนี้ถูกใช้กับรายการจองอื่นแล้ว ไม่สามารถใช้ซ้ำได้",result,reference:null,amountMatched:amountOk?1:0,receiverMatched:accountOk?1:0,duplicateChecked:1});
   }
