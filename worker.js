@@ -182,36 +182,144 @@ async function makeQr(env,no,token){
 async function verifySlip(r,env,no){
  const form=await r.formData(),token=String(form.get("token")||""),file=form.get("slip");
  if(!file||typeof file.arrayBuffer!=="function")throw err("กรุณาเลือกไฟล์สลิป");
- if(file.size>5*1024*1024)throw err("ไฟล์สลิปต้องมีขนาดไม่เกิน 5 MB");
+ if(file.size<1||file.size>4*1024*1024)throw err("ไฟล์สลิปต้องมีขนาดไม่เกิน 4 MB");
  if(!["image/png","image/jpeg"].includes(file.type))throw err("รองรับเฉพาะไฟล์ PNG และ JPG");
- const b=await env.DB.prepare("SELECT b.*,p.id AS payment_id,p.amount_satang,p.status AS pay_status FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.booking_no=? AND b.public_token=?").bind(no,token).first();
- if(!b)throw err("ไม่พบรายการจอง",404);await expirePendingBookings(env,b.id);const refreshed=await env.DB.prepare("SELECT b.status,p.status AS pay_status,p.expires_at FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.id=?").bind(b.id).first();if(refreshed?.status==="EXPIRED"||(refreshed?.expires_at&&new Date(refreshed.expires_at).getTime()<=Date.now()))throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);if(b.pay_status==="PAID"||refreshed?.pay_status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
- const bytes=await file.arrayBuffer(),digest=await crypto.subtle.digest("SHA-256",bytes),hash=Array.from(new Uint8Array(digest)).map(v=>v.toString(16).padStart(2,"0")).join("");
- const key="private/payment-slips/"+b.booking_no+"/"+id("slip");
- await env.ASSETS.put(key,bytes,{httpMetadata:{contentType:file.type},customMetadata:{bookingNo:b.booking_no,sha256:hash}});
- await env.DB.prepare("UPDATE payments SET slip_object_key=?,slip_hash=?,uploaded_at=?,status='VERIFYING',rejection_reason=NULL WHERE id=?").bind(key,hash,now(),b.payment_id).run();
- await env.DB.prepare("UPDATE bookings SET status='VERIFYING',payment_status='VERIFYING',updated_at=? WHERE id=?").bind(now(),b.id).run();
- if(!env.THUNDER_API_KEY)return {success:true,status:"VERIFYING",message:"รับสลิปแล้ว กรุณารอเจ้าหน้าที่ตรวจสอบ"};
- const payload=new FormData();payload.append("image",new Blob([bytes],{type:file.type}),file.name||"slip");
- payload.append("matchAccount","true");payload.append("matchAmount",String(baht(b.amount_satang)));payload.append("checkDuplicate","true");
- let result;try{const vr=await fetch("https://api.thunder.in.th/v2/verify/bank",{method:"POST",headers:{Authorization:"Bearer "+env.THUNDER_API_KEY},body:payload});result=await vr.json();if(!vr.ok)throw new Error(result.message||"Thunder verification failed");}catch(e){await audit(env,"system","SLIP_VERIFY_ERROR","payment",b.payment_id,{message:String(e.message||e)});return {success:true,status:"VERIFYING",message:"รับสลิปแล้ว แต่ระบบตรวจสอบอัตโนมัติขัดข้อง จะตรวจสอบด้วยเจ้าหน้าที่"};}
- const d=result.data||{},ref=d.rawSlip?.transRef||d.transRef||null,amountOk=d.isAmountMatched===true,accountOk=d.matchedAccount===true,duplicate=d.isDuplicate===true;
- const verifyCfg=await readSettings(env);
- const paid=(verifyCfg.verify_amount_enabled!=="1"||amountOk)&&(verifyCfg.verify_recipient_enabled!=="1"||accountOk)&&(verifyCfg.verify_duplicate_enabled!=="1"||!duplicate)&&!!ref;
- await env.DB.prepare("INSERT INTO slip_verifications(id,payment_id,provider_reference,is_duplicate,amount_satang,receiver_matched,amount_matched,response_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(id("verify"),b.payment_id,ref,duplicate?1:0,Number.isFinite(Number(d.amountInSlip))?Math.round(Number(d.amountInSlip)*100):null,accountOk?1:0,amountOk?1:0,JSON.stringify(result).slice(0,12000),now()).run().catch(()=>{});
- if(paid){
-   const used=await env.DB.prepare("SELECT id FROM payments WHERE provider_reference=? AND id<>?").bind(ref,b.payment_id).first();if(used)return {success:true,status:"VERIFYING",message:"พบเลขอ้างอิงธุรกรรมซ้ำ กรุณารอเจ้าหน้าที่ตรวจสอบ"};
-   const stamp=now();
-   const paymentUpdate=await env.DB.prepare("UPDATE payments SET status='PAID',provider_reference=?,verification_result_json=?,verified_at=?,paid_at=?,receiver_matched=1,amount_matched=1,duplicate_checked=1 WHERE id=? AND status='VERIFYING' AND (expires_at IS NULL OR julianday(expires_at)>julianday(?))").bind(ref,JSON.stringify(result).slice(0,12000),stamp,stamp,b.payment_id,stamp).run();
-   if(!Number(paymentUpdate.meta?.changes||0)){await expirePendingBookings(env,b.id);throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);}
-   const bookingUpdate=await env.DB.prepare("UPDATE bookings SET status='PAID',payment_status='PAID',paid_at=?,updated_at=? WHERE id=? AND status='VERIFYING'").bind(stamp,stamp,b.id).run();
-   if(!Number(bookingUpdate.meta?.changes||0))throw err("สถานะการจองเปลี่ยนไปแล้ว กรุณาตรวจสอบสถานะอีกครั้ง",409);
-   const q=await ticket(env,{id:b.id,live_session_id:b.live_session_id,public_token:b.public_token});
-   return {success:true,status:"PAID",ticketNo:q.ticket_no,message:"ตรวจสอบสลิปสำเร็จและยืนยันคิวแล้ว"};
+ const b=await env.DB.prepare("SELECT b.*,p.id AS payment_id,p.amount_satang,p.status AS pay_status,p.slip_hash,p.slip_object_key FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.booking_no=? AND b.public_token=?").bind(no,token).first();
+ if(!b)throw err("ไม่พบรายการจอง",404);
+ await expirePendingBookings(env,b.id);
+ const refreshed=await env.DB.prepare("SELECT b.status,p.status AS pay_status,p.expires_at FROM bookings b JOIN payments p ON p.booking_id=b.id WHERE b.id=?").bind(b.id).first();
+ if(refreshed?.status==="EXPIRED"||(refreshed?.expires_at&&new Date(refreshed.expires_at).getTime()<=Date.now()))throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);
+ if(refreshed?.pay_status==="PAID"||refreshed?.status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
+ if(refreshed?.pay_status==="VERIFYING"||refreshed?.status==="VERIFYING")throw err("ได้รับสลิปแล้วและกำลังตรวจสอบ กรุณารอผลตรวจสอบก่อนส่งซ้ำ",409);
+ if(!env.THUNDER_API_KEY)throw err("ระบบตรวจสอบสลิปยังไม่พร้อม กรุณาแจ้งเจ้าหน้าที่ตั้งค่า Thunder API Key ก่อนส่งสลิป",503);
+
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ const png=bytes.length>=8&&bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71&&bytes[4]===13&&bytes[5]===10&&bytes[6]===26&&bytes[7]===10;
+ const jpeg=bytes.length>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+ if((file.type==="image/png"&&!png)||(file.type==="image/jpeg"&&!jpeg))throw err("ไฟล์ภาพไม่ตรงกับชนิดไฟล์หรือไฟล์เสียหาย");
+ const digest=await crypto.subtle.digest("SHA-256",bytes),hash=Array.from(new Uint8Array(digest)).map(v=>v.toString(16).padStart(2,"0")).join("");
+ const claim=await env.DB.prepare("INSERT INTO slip_fingerprints(slip_hash,payment_id,result_status,response_json,created_at,updated_at) VALUES(?,?,'PROCESSING','{}',?,?) ON CONFLICT(slip_hash) DO NOTHING").bind(hash,b.payment_id,now(),now()).run();
+ if(!Number(claim.meta?.changes||0)){
+  const previous=await env.DB.prepare("SELECT payment_id,result_status FROM slip_fingerprints WHERE slip_hash=?").bind(hash).first();
+  if(previous?.payment_id===b.payment_id&&previous.result_status==="ERROR"){
+   await env.DB.prepare("UPDATE slip_fingerprints SET result_status='PROCESSING',response_json='{}',updated_at=? WHERE slip_hash=? AND result_status='ERROR'").bind(now(),hash).run();
+  }else if(previous?.result_status==="PROCESSING"&&previous.payment_id===b.payment_id){
+   throw err("กำลังตรวจสอบสลิปภาพนี้อยู่ กรุณารอผลตรวจสอบ",409);
+  }else{
+   const reason="ตรวจพบไฟล์สลิปซ้ำกับรายการที่เคยส่งเข้าระบบแล้ว";
+   await env.DB.batch([
+    env.DB.prepare("UPDATE payments SET status='DUPLICATE',slip_hash=?,rejection_reason=?,verified_at=?,duplicate_checked=1 WHERE id=? AND status<>'PAID'").bind(hash,reason,now(),b.payment_id),
+    env.DB.prepare("UPDATE bookings SET status='PENDING_PAYMENT',payment_status='DUPLICATE',updated_at=? WHERE id=? AND status IN('PENDING_PAYMENT','VERIFYING')").bind(now(),b.id)
+   ]);
+   await audit(env,"system","SLIP_DUPLICATE_HASH","payment",b.payment_id,{bookingNo:b.booking_no,slipHash:hash});
+   return {success:true,status:"DUPLICATE",message:"สลิปนี้ถูกส่งเข้าระบบไปแล้วหรือถูกใช้กับรายการอื่น กรุณาใช้สลิปของธุรกรรมใหม่เท่านั้น"};
+  }
  }
- await env.DB.prepare("UPDATE payments SET verification_result_json=?,receiver_matched=?,amount_matched=?,duplicate_checked=? WHERE id=?").bind(JSON.stringify(result).slice(0,12000),accountOk?1:0,amountOk?1:0,duplicate?1:0,b.payment_id).run();
- return {success:true,status:"VERIFYING",message:"รับสลิปแล้ว แต่ยังยืนยันการชำระเงินไม่ได้ กรุณารอเจ้าหน้าที่ตรวจสอบ"};
+
+ const key="private/payment-slips/"+b.booking_no+"/"+id("slip");
+ try{
+  await env.ASSETS.put(key,bytes,{httpMetadata:{contentType:file.type},customMetadata:{bookingNo:b.booking_no,sha256:hash}});
+ }catch(e){
+  await env.DB.prepare("UPDATE slip_fingerprints SET result_status='ERROR',response_json=?,updated_at=? WHERE slip_hash=?").bind(JSON.stringify({error:"R2_UPLOAD_FAILED"}),now(),hash).run();
+  throw err("ไม่สามารถจัดเก็บไฟล์สลิปได้ กรุณาลองใหม่อีกครั้ง",503);
+ }
+ const started=now();
+ const paymentStart=await env.DB.prepare("UPDATE payments SET slip_object_key=?,slip_hash=?,uploaded_at=?,status='VERIFYING',rejection_reason=NULL,verified_at=NULL WHERE id=? AND status IN('PENDING','FAILED','REJECTED','DUPLICATE')").bind(key,hash,started,b.payment_id).run();
+ if(!Number(paymentStart.meta?.changes||0)){
+  await env.DB.prepare("UPDATE slip_fingerprints SET result_status='ERROR',updated_at=? WHERE slip_hash=?").bind(now(),hash).run();
+  throw err("สถานะการชำระเงินเปลี่ยนไปแล้ว กรุณารีเฟรชหน้าติดตามสถานะ",409);
+ }
+ await env.DB.prepare("UPDATE bookings SET status='VERIFYING',payment_status='VERIFYING',updated_at=? WHERE id=? AND status='PENDING_PAYMENT'").bind(started,b.id).run();
+
+ const finishFailure=async({paymentStatus,fingerprintStatus,reason,result=null,reference=null,amountMatched=null,receiverMatched=null,duplicateChecked=0})=>{
+  const stamp=now(),json=JSON.stringify(result||{message:reason}).slice(0,12000);
+  await env.DB.batch([
+   env.DB.prepare("UPDATE payments SET status=?,provider_reference=?,verification_result_json=?,verified_at=?,rejection_reason=?,receiver_matched=?,amount_matched=?,duplicate_checked=? WHERE id=? AND status='VERIFYING'").bind(paymentStatus,reference,json,stamp,reason,receiverMatched,amountMatched,duplicateChecked,b.payment_id),
+   env.DB.prepare("UPDATE bookings SET status='PENDING_PAYMENT',payment_status=?,updated_at=? WHERE id=? AND status='VERIFYING'").bind(paymentStatus,stamp,b.id),
+   env.DB.prepare("UPDATE slip_fingerprints SET provider_reference=?,result_status=?,response_json=?,updated_at=? WHERE slip_hash=?").bind(reference,fingerprintStatus,json,stamp,hash)
+  ]);
+  const data=result?.data||{},ref=data.rawSlip?.transRef||data.transRef||reference||null;
+  await env.DB.prepare("INSERT OR IGNORE INTO slip_verifications(id,payment_id,provider_reference,is_duplicate,amount_satang,receiver_matched,amount_matched,response_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(id("verify"),b.payment_id,ref,duplicateChecked?1:0,Number.isFinite(Number(data.amountInSlip))?Math.round(Number(data.amountInSlip)*100):null,receiverMatched,amountMatched,json,stamp).run();
+  await audit(env,"system","SLIP_AUTO_VERIFICATION_"+paymentStatus,"payment",b.payment_id,{bookingNo:b.booking_no,reason,reference:ref});
+  return {success:true,status:paymentStatus,message:reason};
+ };
+
+ const payload=new FormData();
+ payload.append("image",new Blob([bytes],{type:file.type}),file.name||"slip");
+ payload.append("remark","Q-Online "+b.booking_no);
+ payload.append("matchAccount","true");
+ payload.append("matchAmount",String(baht(b.amount_satang)));
+ payload.append("checkDuplicate","true");
+ let vr,result;
+ try{
+  vr=await fetch("https://api.thunder.in.th/v2/verify/bank",{method:"POST",headers:{Authorization:"Bearer "+env.THUNDER_API_KEY},body:payload});
+  result=await vr.json().catch(()=>null);
+ }catch(e){
+  await audit(env,"system","SLIP_VERIFY_NETWORK_ERROR","payment",b.payment_id,{message:String(e.message||e)});
+  return finishFailure({paymentStatus:"FAILED",fingerprintStatus:"ERROR",reason:"ไม่สามารถเชื่อมต่อระบบตรวจสอบสลิปได้ในขณะนี้ ยังไม่ถือว่าชำระเงินสำเร็จ กรุณาลองส่งตรวจอีกครั้ง",result:{error:"THUNDER_NETWORK_ERROR"}});
+ }
+ const errorCode=String(result?.error?.code||result?.code||"").toUpperCase();
+ const errorMessage=String(result?.error?.message||result?.message||"");
+ if(!vr.ok||result?.success!==true||!result?.data){
+  if(/DUPLICATE|ALREADY.*USED|ALREADY.*VERIFIED|สลิปซ้ำ/i.test(errorCode+" "+errorMessage)){
+   return finishFailure({paymentStatus:"DUPLICATE",fingerprintStatus:"DUPLICATE",reason:"Thunder ตรวจพบว่าสลิปนี้ถูกใช้ไปแล้ว ไม่สามารถนำมาชำระซ้ำได้",result,duplicateChecked:1});
+  }
+  if(vr.status===404||errorCode==="SLIP_NOT_FOUND"||errorCode==="INVALID_SLIP"){
+   return finishFailure({paymentStatus:"REJECTED",fingerprintStatus:"REJECTED",reason:"Thunder ไม่พบข้อมูลธุรกรรมหรือสลิปไม่ถูกต้อง กรุณาอัปโหลดสลิปธนาคารต้นฉบับ",result});
+  }
+  await audit(env,"system","SLIP_VERIFY_PROVIDER_ERROR","payment",b.payment_id,{httpStatus:vr.status,code:errorCode,message:errorMessage});
+  return finishFailure({paymentStatus:"FAILED",fingerprintStatus:"ERROR",reason:"ระบบตรวจสอบสลิปขัดข้องหรือโควต้าตรวจสอบไม่พร้อม รายการนี้ยังไม่ถือว่าชำระเงินสำเร็จ กรุณาลองใหม่อีกครั้ง",result:result||{httpStatus:vr.status}});
+ }
+
+ const d=result.data||{},raw=d.rawSlip||{},ref=String(raw.transRef||d.transRef||"").trim();
+ const expected=baht(b.amount_satang);
+ const amountValue=Number(d.amountInSlip??raw.amount?.local?.amount??raw.amount?.amount);
+ const amountOk=d.isAmountMatched===true&&Number.isFinite(amountValue)&&Math.round(amountValue*100)===Math.round(expected*100);
+ const verifyCfg=await readSettings(env);
+ const accountOk=!!(d.matchedAccount&&typeof d.matchedAccount==="object"&&d.matchedAccount.bankNumber);
+ const duplicate=d.isDuplicate===true;
+ const isThai=raw.countryCode==="TH";
+ if(duplicate){
+  return finishFailure({paymentStatus:"DUPLICATE",fingerprintStatus:"DUPLICATE",reason:"Thunder ตรวจพบสลิปซ้ำ ธุรกรรมนี้ถูกใช้หรือเคยตรวจสอบแล้ว",result,reference:null,amountMatched:amountOk?1:0,receiverMatched:accountOk?1:0,duplicateChecked:1});
+ }
+ if(ref){
+  const used=await env.DB.prepare("SELECT payment_id FROM slip_fingerprints WHERE provider_reference=? AND slip_hash<>?").bind(ref,hash).first();
+  if(used){
+   return finishFailure({paymentStatus:"DUPLICATE",fingerprintStatus:"DUPLICATE",reason:"เลขอ้างอิงธุรกรรมนี้ถูกใช้กับรายการจองอื่นแล้ว ไม่สามารถใช้ซ้ำได้",result,reference:null,amountMatched:amountOk?1:0,receiverMatched:accountOk?1:0,duplicateChecked:1});
+  }
+ }
+ if(!ref||!isThai||!Number.isFinite(amountValue)||amountValue<=0){
+  return finishFailure({paymentStatus:"REJECTED",fingerprintStatus:"REJECTED",reason:"ข้อมูลธุรกรรมในสลิปไม่ครบถ้วนหรือไม่ใช่รายการโอนเงินในประเทศไทย กรุณาใช้สลิปธนาคารต้นฉบับ",result,reference:ref||null,amountMatched:amountOk?1:0,receiverMatched:accountOk?1:0,duplicateChecked:1});
+ }
+ const recipientRequired=verifyCfg.verify_recipient_enabled!=="0";
+ if(!amountOk){
+  return finishFailure({paymentStatus:"REJECTED",fingerprintStatus:"REJECTED",reason:"ยอดเงินในสลิปไม่ตรงกับยอดที่ต้องชำระ กรุณาตรวจสอบยอดและอัปโหลดสลิปที่ถูกต้อง",result,reference:ref,amountMatched:0,receiverMatched:accountOk?1:0,duplicateChecked:1});
+ }
+ if(recipientRequired&&!accountOk){
+  return finishFailure({paymentStatus:"REJECTED",fingerprintStatus:"REJECTED",reason:"บัญชีผู้รับเงินในสลิปไม่ตรงกับบัญชีที่ลงทะเบียนตรวจสอบไว้ใน Thunder กรุณาตรวจสอบบัญชีรับเงิน",result,reference:ref,amountMatched:1,receiverMatched:0,duplicateChecked:1});
+ }
+
+ try{
+  await env.DB.prepare("UPDATE slip_fingerprints SET provider_reference=?,response_json=?,updated_at=? WHERE slip_hash=? AND result_status='PROCESSING'").bind(ref,JSON.stringify(result).slice(0,12000),now(),hash).run();
+ }catch(e){
+  return finishFailure({paymentStatus:"DUPLICATE",fingerprintStatus:"DUPLICATE",reason:"เลขอ้างอิงธุรกรรมนี้ถูกบันทึกแล้ว ไม่สามารถนำสลิปมาใช้ซ้ำได้",result,amountMatched:1,receiverMatched:accountOk?1:0,duplicateChecked:1});
+ }
+ await env.DB.prepare("INSERT OR IGNORE INTO slip_verifications(id,payment_id,provider_reference,is_duplicate,amount_satang,receiver_matched,amount_matched,response_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(id("verify"),b.payment_id,ref,0,Math.round(amountValue*100),accountOk?1:0,1,JSON.stringify(result).slice(0,12000),now()).run();
+ const stamp=now();
+ const changed=await env.DB.batch([
+  env.DB.prepare("UPDATE payments SET status='PAID',provider_reference=?,verification_result_json=?,verified_at=?,paid_at=?,receiver_matched=?,amount_matched=1,duplicate_checked=1,rejection_reason=NULL WHERE id=? AND status='VERIFYING' AND (expires_at IS NULL OR julianday(expires_at)>julianday(?))").bind(ref,JSON.stringify(result).slice(0,12000),stamp,stamp,accountOk?1:0,b.payment_id,stamp),
+  env.DB.prepare("UPDATE bookings SET status='PAID',payment_status='PAID',paid_at=?,updated_at=? WHERE id=? AND status='VERIFYING'").bind(stamp,stamp,b.id),
+  env.DB.prepare("UPDATE slip_fingerprints SET result_status='VERIFIED',updated_at=? WHERE slip_hash=? AND result_status='PROCESSING'").bind(stamp,hash)
+ ]);
+ if(!Number(changed?.[0]?.meta?.changes||0)||!Number(changed?.[1]?.meta?.changes||0)){
+  await expirePendingBookings(env,b.id);
+  return {success:true,status:"FAILED",message:"ตรวจพบข้อมูลสลิปแล้ว แต่รายการจองหมดเวลาหรือสถานะเปลี่ยนก่อนยืนยัน กรุณาติดต่อเจ้าหน้าที่ตรวจสอบยอดเงิน"};
+ }
+ const q=await ticket(env,{id:b.id,live_session_id:b.live_session_id,public_token:b.public_token});
+ await audit(env,"system","SLIP_AUTO_VERIFIED","payment",b.payment_id,{bookingNo:b.booking_no,reference:ref,amountSatang:b.amount_satang,receiverMatched:accountOk});
+ return {success:true,status:"PAID",ticketNo:q.ticket_no,message:"ตรวจสอบสลิปจริงสำเร็จ ยอดเงินและบัญชีผู้รับตรงกัน และไม่พบสลิปซ้ำ ยืนยันคิวแล้ว"};
 }
+
 async function adminRoute(r,env,url,path,method){
  if(path==="/api/admin/login"&&method==="POST"){
   const cfg=await readSettings(env),ip=await sha(r.headers.get("CF-Connecting-IP")||"unknown");
