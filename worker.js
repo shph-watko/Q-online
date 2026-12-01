@@ -12,11 +12,12 @@ const err=(m,s=400)=>Object.assign(new Error(m),{status:s});
 const statusLabel=s=>({WAITING:"รอเรียกคิว",CALLED:"กำลังเรียกคิว",IN_PROGRESS:"กำลังให้บริการ",COMPLETED:"เสร็จสิ้น",SKIPPED:"ข้ามคิว",CANCELLED:"ยกเลิก",NO_SHOW:"ไม่มาตามเรียก"}[s]||s);
 async function staticFile(env,path){
  const pages=["/","/dashboard","/dashboard/","/services","/booking","/live","/reviews","/help","/contact","/terms","/privacy"];
- const key=(pages.includes(path)||path.startsWith("/queue/"))?"site/index.html.gz":"site"+path+".gz";
- const obj=await env.ASSETS.get(key); if(!obj)return t("Not Found",404);
- const ext=path.split(".").pop();
- const type=ext==="css"?"text/css; charset=utf-8":ext==="js"?"text/javascript; charset=utf-8":ext==="svg"?"image/svg+xml":ext==="png"?"image/png":ext==="jpg"||ext==="jpeg"?"image/jpeg":"text/html; charset=utf-8";
- return new Response(obj.body,{headers:{"content-type":type,"content-encoding":"gzip","cache-control":pages.includes(path)?"no-store":"public, max-age=3600","x-content-type-options":"nosniff"}});
+ const isPage=pages.includes(path)||path.startsWith("/queue/");
+ const key=isPage?"site/index.html":"site"+path;
+ const obj=await env.ASSETS.get(key);if(!obj)return t("Not Found",404);
+ const ext=path.split(".").pop().toLowerCase();
+ const type=ext==="css"?"text/css; charset=utf-8":ext==="js"?"text/javascript; charset=utf-8":ext==="svg"?"image/svg+xml":ext==="png"?"image/png":ext==="jpg"||ext==="jpeg"?"image/jpeg":ext==="webp"?"image/webp":"text/html; charset=utf-8";
+ return new Response(obj.body,{headers:{"content-type":obj.httpMetadata?.contentType||type,"cache-control":isPage?"no-store":"public, max-age=3600","x-content-type-options":"nosniff","content-security-policy":"default-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'"}});
 }
 async function pwOk(password,encoded){
  if(!encoded||!encoded.startsWith("pbkdf2$"))return false;
