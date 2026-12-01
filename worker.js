@@ -16,7 +16,7 @@ const SETTING_DEFAULTS={
  contact_phone:"",contact_email:"",tiktok_username:"",tiktok_url:"",line_oa_url:"",
  queue_prefix:"Q",queue_start_number:"1",max_queue_per_session:"0",booking_advance_minutes:"10080",booking_expiry_minutes:"10",avg_minutes_per_queue:"10",
  priority_queue_enabled:"0",free_queue_enabled:"1",manual_queue_enabled:"1",require_payment_before_queue:"1",skip_queue_rule:"end",
- payment_account_name:"",payment_account_number:"",promptpay_msisdn:"",qr_expiry_minutes:"10",verify_amount_enabled:"1",verify_recipient_enabled:"1",verify_duplicate_enabled:"1",refund_policy:"",payment_fee_percent:"0",
+ payment_account_name:"",payment_account_number:"",promptpay_msisdn:"",promptpay_ewallet_id:"",qr_expiry_minutes:"10",verify_amount_enabled:"1",verify_recipient_enabled:"1",verify_duplicate_enabled:"1",refund_policy:"",payment_fee_percent:"0",
  primary_color:"#F4D03F",secondary_color:"#AED8F0",website_font:"ibm-plex-sans-thai",service_card_style:"standard",show_banner:"1",dark_mode_enabled:"0",show_hero_section:"1",show_sessions_section:"1",show_how_section:"1",
  session_timeout_minutes:"720",max_login_attempts:"8",login_lockout_minutes:"15",file_access_mode:"private-slips",timezone:"Asia/Bangkok"
 };
@@ -164,9 +164,12 @@ async function makeQr(env,no,token){
    return {qrImage:"data:"+mime+";base64,"+btoa(binary),expiresAt:existingExpiry,amountSatang:p.amount_satang,mimeType:mime,reused:true};
   }
  }
+ const eWalletId=String(cfg.promptpay_ewallet_id||"").replace(/\s+/g,"");
  const promptpay=env.THUNDER_PROMPTPAY_MSISDN||cfg.promptpay_msisdn;
- if(!env.THUNDER_API_KEY||!promptpay)throw err("ระบบสร้าง QR ยังไม่ได้ตั้งค่า Thunder API Key และ PromptPay ID",503);
- const res=await fetch("https://api.thunder.in.th/v1/qr/generate",{method:"POST",headers:{"Authorization":"Bearer "+env.THUNDER_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({type:"PROMPTPAY",msisdn:promptpay,amount:baht(p.amount_satang)})});
+ if(eWalletId&&!/^\d{15}$/.test(eWalletId))throw err("E-Wallet ID ต้องเป็นตัวเลข 15 หลัก");
+ if(!env.THUNDER_API_KEY||(!eWalletId&&!promptpay))throw err("กรุณาตั้งค่า E-Wallet ID หรือ PromptPay ID / เบอร์พร้อมเพย์ และ Thunder API Key",503);
+ const qrRecipient=eWalletId?{eWalletId}:{msisdn:promptpay};
+ const res=await fetch("https://api.thunder.in.th/v1/qr/generate",{method:"POST",headers:{"Authorization":"Bearer "+env.THUNDER_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({type:"PROMPTPAY",...qrRecipient,amount:baht(p.amount_satang)})});
  const data=await res.json().catch(()=>({}));if(!res.ok||data.status!==200||!data.data?.image||!data.data?.payload)throw err(data.message||"Thunder ไม่สามารถสร้าง QR Code ได้",502);
  const qrMinutes=Math.min(1440,Math.max(1,Number(cfg.qr_expiry_minutes)||10));const candidateExpiry=new Date(Date.now()+qrMinutes*60000).toISOString();const qrExpiresAt=p.expires_at&&new Date(p.expires_at).getTime()<new Date(candidateExpiry).getTime()?p.expires_at:candidateExpiry;
  const mime=data.data.mime||"image/png";
@@ -250,6 +253,15 @@ async function adminRoute(r,env,url,path,method){
   if(values.primary_color&&!/^#[0-9a-fA-F]{6}$/.test(values.primary_color))throw err("สีหลักต้องอยู่ในรูปแบบ #RRGGBB");
   if(values.secondary_color&&!/^#[0-9a-fA-F]{6}$/.test(values.secondary_color))throw err("สีรองต้องอยู่ในรูปแบบ #RRGGBB");
   if(values.payment_fee_percent!==undefined&&(Number(values.payment_fee_percent)<0||Number(values.payment_fee_percent)>100))throw err("ค่าธรรมเนียมต้องอยู่ระหว่าง 0 ถึง 100");
+  if(values.promptpay_ewallet_id!==undefined){
+   values.promptpay_ewallet_id=String(values.promptpay_ewallet_id||"").replace(/\s+/g,"");
+   if(values.promptpay_ewallet_id&&!/^\d{15}$/.test(values.promptpay_ewallet_id))throw err("E-Wallet ID ต้องเป็นตัวเลข 15 หลัก");
+  }
+  if(values.promptpay_msisdn!==undefined)values.promptpay_msisdn=String(values.promptpay_msisdn||"").replace(/\s+/g,"");
+  const savedRecipient=await readSettings(env);
+  const chosenWallet=values.promptpay_ewallet_id!==undefined?values.promptpay_ewallet_id:savedRecipient.promptpay_ewallet_id;
+  const chosenPhone=values.promptpay_msisdn!==undefined?values.promptpay_msisdn:savedRecipient.promptpay_msisdn;
+  if(chosenWallet&&chosenPhone)throw err("กรุณาเลือกใช้ E-Wallet ID หรือเบอร์ PromptPay เพียงอย่างเดียว");
   if(values.session_timeout_minutes!==undefined&&(Number(values.session_timeout_minutes)<5||Number(values.session_timeout_minutes)>10080))throw err("เวลา Session ต้องอยู่ระหว่าง 5 ถึง 10080 นาที");
   if(values.booking_expiry_minutes!==undefined&&(Number(values.booking_expiry_minutes)<1||Number(values.booking_expiry_minutes)>1440))throw err("เวลาหมดอายุการจองต้องอยู่ระหว่าง 1 ถึง 1440 นาที");
   for(const [key,value] of Object.entries(values))if(String(value??"").length>3000)throw err("ข้อมูลตั้งค่าบางรายการยาวเกินกำหนด");
