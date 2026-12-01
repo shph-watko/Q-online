@@ -25,7 +25,7 @@ The Worker must have these bindings:
 - `DB`: D1 database `fortune_queue`
 - `ASSETS`: R2 bucket `fortune-queue-assets`
 
-The public website assets are currently stored in R2 under `site/` as gzip-compressed objects. The Worker serves those assets and the API from one origin.
+The public website assets are stored in R2 under `site/` as ordinary uncompressed HTML/CSS/JavaScript objects with explicit content types. The Worker serves those assets and the API from one origin.
 
 ## Required credentials before production use
 
