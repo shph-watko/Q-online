@@ -82,7 +82,7 @@ function bookingDisplayStatus(booking,queue){
 async function createBooking(r,env){
  const x=await r.json();for(const k of ["serviceId","sessionId","displayName"])if(!String(x[k]||"").trim())throw err("กรุณากรอกข้อมูลที่จำเป็นให้ครบ");
  const idem=String(x.idempotencyKey||"").slice(0,100);
- if(idem){const old=await env.DB.prepare("SELECT b.booking_no,b.public_token,b.price_satang,b.service_name_snapshot,p.expires_at FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id WHERE b.idempotency_key=?").bind(idem).first();if(old)return {bookingNo:old.booking_no,publicToken:old.public_token,amountSatang:old.price_satang,serviceName:old.service_name_snapshot,isFree:Number(old.price_satang)===0,paymentExpiresAt:old.expires_at||null,reused:true};}
+ if(idem){const old=await env.DB.prepare("SELECT b.booking_no,b.public_token,b.price_satang,b.service_name_snapshot,p.expires_at,p.created_at AS payment_created_at FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id WHERE b.idempotency_key=?").bind(idem).first();if(old)return {bookingNo:old.booking_no,publicToken:old.public_token,amountSatang:old.price_satang,serviceName:old.service_name_snapshot,isFree:Number(old.price_satang)===0,paymentExpiresAt:old.expires_at||(old.payment_created_at?new Date(old.payment_created_at.replace(" ","T")+"Z").getTime()+10*60*1000:null),reused:true};}
  const s=await env.DB.prepare("SELECT * FROM services WHERE id=? AND is_active=1").bind(x.serviceId).first();if(!s)throw err("ไม่พบบริการหรือบริการปิดรับจองแล้ว",404);
  const live=await env.DB.prepare("SELECT * FROM live_sessions WHERE id=? AND booking_open=1 AND status IN('OPEN','LIVE')").bind(x.sessionId).first();if(!live)throw err("รอบให้บริการนี้ปิดรับจองแล้ว",409);
  if(live.booking_closes_at&&new Date(live.booking_closes_at).getTime()<Date.now())throw err("รอบนี้หมดเวลารับจองแล้ว",409);
@@ -263,13 +263,18 @@ async function adminRoute(r,env,url,path,method){
   return new Response(o.body,{headers:{"content-type":o.httpMetadata?.contentType||"application/octet-stream","cache-control":"private, no-store","content-disposition":"inline","x-content-type-options":"nosniff"}});
  }
  if(pm&&method==="POST"){
-  const p=await env.DB.prepare("SELECT p.*,b.id AS bid,b.live_session_id,b.public_token,b.booking_no FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE p.id=?").bind(pm[1]).first();if(!p)throw err("ไม่พบรายการชำระเงิน",404);
+  const initial=await env.DB.prepare("SELECT b.id AS bid FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE p.id=?").bind(pm[1]).first();if(!initial)throw err("ไม่พบรายการชำระเงิน",404);
+  await expirePendingBookings(env,initial.bid);
+  const p=await env.DB.prepare("SELECT p.*,b.id AS bid,b.live_session_id,b.public_token,b.booking_no,b.status AS booking_status FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE p.id=?").bind(pm[1]).first();
+  if(p.booking_status==="EXPIRED")throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);
   if(pm[2]==="approve"){
    if(p.status==="PAID")return j({success:true});if(p.status!=="VERIFYING")throw err("รายการนี้ไม่ได้อยู่ในสถานะรอตรวจสอบ",409);
-   await env.DB.prepare("UPDATE payments SET status='PAID',verified_at=?,paid_at=?,rejection_reason=NULL WHERE id=?").bind(now(),now(),p.id).run();
-   await env.DB.prepare("UPDATE bookings SET status='PAID',payment_status='PAID',paid_at=?,updated_at=? WHERE id=?").bind(now(),now(),p.bid).run();
+   const stamp=now();const pu=await env.DB.prepare("UPDATE payments SET status='PAID',verified_at=?,paid_at=?,rejection_reason=NULL WHERE id=? AND status='VERIFYING' AND (expires_at IS NULL OR julianday(expires_at)>julianday(?))").bind(stamp,stamp,p.id,stamp).run();
+   if(!Number(pu.meta?.changes||0)){await expirePendingBookings(env,p.bid);throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);}
+   await env.DB.prepare("UPDATE bookings SET status='PAID',payment_status='PAID',paid_at=?,updated_at=? WHERE id=? AND status='VERIFYING'").bind(stamp,stamp,p.bid).run();
    const q=await ticket(env,{id:p.bid,live_session_id:p.live_session_id,public_token:p.public_token});await audit(env,actor.actor,"PAYMENT_MANUAL_APPROVE","payment",p.id,{bookingNo:p.booking_no});return j({success:true,ticketNo:q.ticket_no});
   }
+  if(p.status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
   const x=await r.json();await env.DB.prepare("UPDATE payments SET status='REJECTED',rejection_reason=?,verified_at=? WHERE id=?").bind(String(x.reason||"ไม่ผ่านการตรวจสอบ").slice(0,255),now(),p.id).run();
   await env.DB.prepare("UPDATE bookings SET status='PENDING_PAYMENT',payment_status='REJECTED',updated_at=? WHERE id=?").bind(now(),p.bid).run();
   await audit(env,actor.actor,"PAYMENT_MANUAL_REJECT","payment",p.id,{reason:x.reason||""});return j({success:true});
