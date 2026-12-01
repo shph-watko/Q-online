@@ -64,7 +64,7 @@
       if(type==='check')return '<label class="setting-check"><input data-setting="'+key+'" type="checkbox" '+(String(cfg[key])==='1'?'checked':'')+'><span>'+label+'</span></label>';
       if(type==='textarea')return '<div class="field full"><label>'+label+'</label><textarea data-setting="'+key+'" rows="3">'+safe(cfg[key])+'</textarea></div>';
       if(type==='select')return '<div class="field"><label>'+label+'</label><select data-setting="'+key+'">'+opts.map(o=>'<option value="'+o[0]+'" '+(String(cfg[key])===o[0]?'selected':'')+'>'+o[1]+'</option>').join('')+'</select></div>';
-      if(type==='upload')return '<div class="field full"><div class="setting-upload"><div class="setting-upload-preview" id="preview-'+key+'">'+(media[key]?'<img src="'+safe(media[key])+'" alt="">':'<span>'+icon('image')+'<small>ยังไม่มีไฟล์</small></span>')+'</div><div><strong>'+label+'</strong><input type="file" data-upload="'+key+'" accept="'+(key==='favicon'?'image/png,image/jpeg,image/webp,image/x-icon':'image/png,image/jpeg,image/webp')+'"><small>'+(key==='favicon'?'1':'5')+' MB</small></div></div></div>';
+      if(type==='upload')return '<div class="field full"><div class="setting-upload"><div class="setting-upload-preview" id="preview-'+key+'">'+(media[key]?'<img src="'+safe(media[key])+'" alt="">':'<span>'+icon('image')+'<small>ยังไม่มีไฟล์</small></span>')+'</div><div class="setting-upload-controls"><strong>'+label+'</strong><input type="file" data-upload="'+key+'" accept="'+(key==='favicon'?'image/png,image/jpeg,image/webp,image/x-icon':'image/png,image/jpeg,image/webp')+'">'+(key==='banner'&&media.banner?'<button type="button" class="btn btn-danger btn-delete-banner" data-delete-banner>'+icon('trash-2')+' ลบภาพ Banner</button>':'')+'<small>'+(key==='favicon'?'1':'5')+' MB</small></div></div></div>';
       return '<div class="field"><label>'+label+'</label><input data-setting="'+key+'" type="'+type+'" value="'+safe(cfg[key]??'')+'"></div>';
     }
     function panel(title,desc,body){return '<section class="panel settings-section"><div class="panel-head"><div><h3>'+title+'</h3><p class="muted tiny">'+desc+'</p></div></div>'+body+'</section>';}
@@ -102,6 +102,13 @@
         try{const result=await api('/api/admin/settings/media/'+el.dataset.upload,{method:'POST',body:fd});media[el.dataset.upload]=result.url;toast('อัปโหลดรูปเรียบร้อย');render();}
         catch(error){toast(error.message,'error');}
       });
+      root.querySelectorAll('[data-delete-banner]').forEach(button=>button.onclick=()=>confirmModal('ยืนยันลบภาพ Banner','',async()=>{
+        try{
+          await api('/api/admin/settings/media/banner',{method:'DELETE'});
+          media.banner=null;cfg.banner_object_key='';
+          toast('ลบสำเร็จ');render();
+        }catch(error){toast(error.message,'error');}
+      }));
       if(active==='security'){loadSessions();loadHistory();}
       root.querySelector('#refresh-sessions')?.addEventListener('click',loadSessions);
       root.querySelector('#logout-all-devices')?.addEventListener('click',()=>confirmModal('ออกจากระบบทุกอุปกรณ์','ทุก Session จะถูกยกเลิก รวมถึงอุปกรณ์นี้',async()=>{await api('/api/admin/settings/logout-all',{method:'POST',body:'{}'});dashboardLogin();}));
