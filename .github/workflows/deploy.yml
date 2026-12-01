@@ -44,16 +44,11 @@ jobs:
             exit 0
           fi
 
-          mkdir -p .deploy/site/assets
-          gzip -n -9 -c public/index.html > .deploy/site/index.html.gz
-          gzip -n -9 -c public/assets/styles.css > .deploy/site/assets/styles.css.gz
-          gzip -n -9 -c public/assets/app.js > .deploy/site/assets/app.js.gz
-
-          npx wrangler r2 object put fortune-queue-assets/site/index.html.gz \
-            --file .deploy/site/index.html.gz --content-type text/html --content-encoding gzip --remote
-          npx wrangler r2 object put fortune-queue-assets/site/assets/styles.css.gz \
-            --file .deploy/site/assets/styles.css.gz --content-type text/css --content-encoding gzip --remote
-          npx wrangler r2 object put fortune-queue-assets/site/assets/app.js.gz \
-            --file .deploy/site/assets/app.js.gz --content-type text/javascript --content-encoding gzip --remote
+          npx wrangler r2 object put fortune-queue-assets/site/index.html \
+            --file public/index.html --content-type "text/html; charset=utf-8" --remote
+          npx wrangler r2 object put fortune-queue-assets/site/assets/styles.css \
+            --file public/assets/styles.css --content-type "text/css; charset=utf-8" --remote
+          npx wrangler r2 object put fortune-queue-assets/site/assets/app.js \
+            --file public/assets/app.js --content-type "text/javascript; charset=utf-8" --remote
 
           npx wrangler deploy
