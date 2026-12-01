@@ -153,17 +153,17 @@ async function makeQr(env,no,token){
  const p=await env.DB.prepare("SELECT * FROM payments WHERE booking_id=?").bind(b.id).first();if(!p)throw err("ไม่พบรายการชำระเงิน",404);
  if(p.status==="PAID")throw err("รายการนี้ชำระเงินแล้ว",409);
  if(p.expires_at&&new Date(p.expires_at).getTime()<=Date.now()){await expirePendingBookings(env,b.id);throw err("หมดเวลาชำระเงินแล้ว รายการจองถูกยกเลิก",409);}
- const promptpay=env.THUNDER_PROMPTPAY_MSISDN||cfg.promptpay_msisdn;
+ const cfg=await readSettings(env),promptpay=env.THUNDER_PROMPTPAY_MSISDN||cfg.promptpay_msisdn;
  if(!env.THUNDER_API_KEY||!promptpay)throw err("ระบบสร้าง QR ยังไม่ได้ตั้งค่า Thunder API Key และ PromptPay ID",503);
  const res=await fetch("https://api.thunder.in.th/v1/qr/generate",{method:"POST",headers:{"Authorization":"Bearer "+env.THUNDER_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({type:"PROMPTPAY",msisdn:promptpay,amount:baht(p.amount_satang)})});
  const data=await res.json().catch(()=>({}));if(!res.ok||data.status!==200||!data.data?.image||!data.data?.payload)throw err(data.message||"Thunder ไม่สามารถสร้าง QR Code ได้",502);
- const qrMinutes=Math.min(1440,Math.max(1,Number(cfg.qr_expiry_minutes)||10));const qrExpiry=new Date(Date.now()+qrMinutes*60000).toISOString();const expires=p.expires_at&&new Date(p.expires_at).getTime()<new Date(qrExpiry).getTime()?p.expires_at:qrExpiry;
+ const qrMinutes=Math.min(1440,Math.max(1,Number(cfg.qr_expiry_minutes)||10));const candidateExpiry=new Date(Date.now()+qrMinutes*60000).toISOString();const qrExpiresAt=p.expires_at&&new Date(p.expires_at).getTime()<new Date(candidateExpiry).getTime()?p.expires_at:candidateExpiry;
  const mime=data.data.mime||"image/png";
  const imageBytes=Uint8Array.from(atob(data.data.image),c=>c.charCodeAt(0));
  const qrKey="private/payment-qr/"+b.booking_no+"/"+id("qr");
  await env.ASSETS.put(qrKey,imageBytes,{httpMetadata:{contentType:mime},customMetadata:{bookingNo:b.booking_no,paymentId:p.id}});
- await env.DB.prepare("UPDATE payments SET qr_payload=?,qr_image_object_key=?,expires_at=?,status='PENDING' WHERE id=?").bind(data.data.payload,qrKey,expires,p.id).run();
- return {qrImage:"data:"+mime+";base64,"+data.data.image,expiresAt:expires,amountSatang:p.amount_satang};
+ await env.DB.prepare("UPDATE payments SET qr_payload=?,qr_image_object_key=?,qr_expires_at=?,status='PENDING' WHERE id=?").bind(data.data.payload,qrKey,qrExpiresAt,p.id).run();
+ return {qrImage:"data:"+mime+";base64,"+data.data.image,expiresAt:qrExpiresAt,amountSatang:p.amount_satang};
 }
 async function verifySlip(r,env,no){
  const form=await r.formData(),token=String(form.get("token")||""),file=form.get("slip");
