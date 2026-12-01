@@ -104,3 +104,8 @@ body.cards-compact .service-grid{gap:12px}
 body.cards-compact .service-image{height:145px}
 body.cards-image-first .service-image{height:235px}
 body.cards-image-first .card-body{padding-top:14px}
+
+.store-contact{font-size:13px;line-height:1.9;overflow-wrap:anywhere}
+.store-contact a{text-decoration:underline;text-decoration-color:#D6C16B;text-underline-offset:3px}
+.store-contact[hidden]{display:none}
+@media(max-width:720px){.footer-grid{gap:14px}.store-contact{grid-column:1/-1}}
