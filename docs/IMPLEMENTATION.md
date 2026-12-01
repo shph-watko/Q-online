@@ -33,7 +33,7 @@ Do not put any credential in source control.
 
 Set these through Cloudflare Dashboard > Workers & Pages > q-online > Settings > Variables and Secrets:
 
-- `ADMIN_PASSWORD_HASH`: PBKDF2-SHA256 hash in the format `pbkdf2$iterations$saltBase64Url$hashBase64Url`. Never set the plaintext passcode.
+- `ADMIN_PASSWORD_HASH`: PBKDF2-SHA256 hash using 100,000 iterations (supported by Cloudflare Workers Web Crypto) in the format `pbkdf2$iterations$saltBase64Url$hashBase64Url`. Never set the plaintext passcode.
 - `THUNDER_API_KEY`: Thunder API key from the merchant account.
 - `THUNDER_PROMPTPAY_MSISDN`: PromptPay recipient configured for the merchant account.
 - `PAYMENT_QR_TTL_MINUTES`: optional QR expiry in minutes (default 10).
