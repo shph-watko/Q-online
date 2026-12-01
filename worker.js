@@ -596,7 +596,7 @@ async function publicRoute(r,env,url,path,method){
   const token=url.searchParams.get("token")||"",first=await env.DB.prepare("SELECT id FROM bookings WHERE booking_no=? AND public_token=?").bind(tr[1],token).first();if(!first)throw err("ไม่พบรายการจองหรือ Token ไม่ถูกต้อง",404);
   await expirePendingBookings(env,first.id);
   const b=await env.DB.prepare("SELECT id,booking_no,service_name_snapshot,status,live_session_id,public_token FROM bookings WHERE id=?").bind(first.id).first();
-  const p=await env.DB.prepare("SELECT status,amount_satang,expires_at,qr_expires_at,qr_image_object_key,created_at FROM payments WHERE booking_id=?").bind(b.id).first();
+  const p=await env.DB.prepare("SELECT status,amount_satang,expires_at,qr_expires_at,qr_image_object_key,created_at,rejection_reason FROM payments WHERE booking_id=?").bind(b.id).first();
   const q=await env.DB.prepare("SELECT ticket_no,status,queue_sequence,called_at,started_at,completed_at FROM queue_tickets WHERE booking_id=?").bind(b.id).first();
   const queueConfig=await readSettings(env);
   const duration=Math.max(1,Number(queueConfig.avg_minutes_per_queue)||10);
@@ -607,8 +607,10 @@ async function publicRoute(r,env,url,path,method){
   }
   const awaitingPayment=Boolean(p&&["PENDING_PAYMENT","VERIFYING"].includes(b.status)&&p.status!=="PAID");
   const canPay=Boolean(awaitingPayment&&p.status!=="VERIFYING");
+  const paymentDisplay=p?.status==="DUPLICATE"?"พบสลิปซ้ำ — กรุณาอัปโหลดสลิปใหม่":p?.status==="REJECTED"?"สลิปไม่ผ่านการตรวจสอบ — กรุณาตรวจสอบและส่งใหม่":p?.status==="FAILED"?"ระบบตรวจสอบไม่สำเร็จ — กรุณาลองส่งสลิปอีกครั้ง":null;
+  const paymentNotice=["DUPLICATE","REJECTED","FAILED"].includes(p?.status)?(p?.rejection_reason||paymentDisplay):null;
   const paymentExpiresAt=p?.expires_at||deadlineFromCreatedAt(p?.created_at);
-  return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,displayStatus:bookingDisplayStatus(b,q),statusKind:b.status==="EXPIRED"?"expired":awaitingPayment?"payment":q?.status==="COMPLETED"?"completed":"queue",awaitingPayment,canPay,amountSatang:p?.amount_satang||0,paymentExpiresAt:awaitingPayment?paymentExpiresAt:null,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
+  return j({bookingNo:b.booking_no,serviceName:b.service_name_snapshot,displayStatus:paymentDisplay||(p?.status==="VERIFYING"?"กำลังตรวจสอบการชำระเงิน":bookingDisplayStatus(b,q)),paymentStatus:p?.status||null,paymentNotice,statusKind:b.status==="EXPIRED"?"expired":awaitingPayment?"payment":q?.status==="COMPLETED"?"completed":"queue",awaitingPayment,canPay,amountSatang:p?.amount_satang||0,paymentExpiresAt:awaitingPayment?paymentExpiresAt:null,ticketNo:q?.ticket_no||null,queueStatus:q?.status||null,peopleAhead:ahead,estimatedMinutes:ahead*duration,calledAt:q?.called_at||null,startedAt:q?.started_at||null,completedAt:q?.completed_at||null});
  }
  return null;
 }
