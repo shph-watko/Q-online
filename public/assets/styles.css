@@ -284,3 +284,111 @@ body.cards-image-first .card-body{padding-top:14px}
  .queue-board-action{min-height:33px;margin-top:4px}
  .queue-board-bottomline{height:16px;flex-basis:16px}
 }
+
+
+/* Queue board fit refinement: keep details and controls in separate rows */
+.queue-board-screen{height:100dvh;min-height:0}
+.queue-board-topbar{height:60px;flex-basis:60px;padding:0 clamp(12px,1.8vw,26px);gap:10px}
+.queue-board-layout{grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);gap:12px;padding:12px clamp(12px,1.8vw,26px)}
+.queue-board-left,.queue-board-right{min-height:0;box-sizing:border-box;padding:16px}
+.queue-board-left{overflow:hidden}
+.queue-board-right{overflow:hidden;display:flex;flex-direction:column}
+.queue-board-section-head{flex:0 0 auto}
+.queue-board-current-card,.queue-board-no-current{
+  box-sizing:border-box;
+  height:clamp(185px,28vh,225px);
+  min-height:0;
+  flex:0 0 auto;
+  margin-top:10px;
+  padding:16px 20px;
+  justify-content:center;
+}
+.queue-board-current-no{font-size:clamp(46px,5.2vw,72px);margin:7px 0 0}
+.queue-board-current-customer{font-size:clamp(19px,2vw,25px)}
+.queue-board-current-service{font-size:14px;margin-top:3px}
+.queue-board-current-meta{font-size:11px;margin-top:4px}
+.queue-board-next-section{flex:1 1 0;min-height:0;margin-top:12px;overflow:hidden}
+.queue-board-next-head{flex:0 0 auto;margin-bottom:7px}
+.queue-board-next-list{
+  flex:1 1 0;
+  min-height:0;
+  overflow:hidden;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-rows:repeat(2,minmax(0,1fr));
+  grid-auto-rows:minmax(0,1fr);
+  align-content:stretch;
+}
+.queue-board-next-card{min-height:0;padding:8px 10px;gap:8px}
+.queue-board-next-copy strong{font-size:14px}
+.queue-board-next-copy small{font-size:9px}
+.queue-board-right>.queue-board-detail-head{flex:0 0 auto}
+.queue-board-detail-content{
+  flex:1 1 0;
+  min-height:70px;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable;
+  margin-top:10px;
+  padding:14px 16px;
+}
+.queue-board-detail-ticket{font-size:clamp(34px,3.2vw,46px)}
+.queue-board-detail-name{font-size:clamp(18px,1.8vw,22px);margin-top:3px}
+.queue-board-detail-grid{gap:7px;margin-top:10px}
+.queue-board-detail-grid>div{padding:8px 10px}
+.queue-board-detail-grid span,.queue-board-detail-block span{font-size:9px}
+.queue-board-detail-grid strong{font-size:12px}
+.queue-board-detail-block{margin-top:9px}
+.queue-board-detail-block p{font-size:11px;line-height:1.45}
+.queue-board-booking-ref{margin-top:9px;padding-top:7px}
+.queue-board-controls{
+  flex:0 0 auto;
+  margin-top:10px;
+  padding:10px 0 0;
+  border-top:1px solid #E7ECEA;
+}
+.queue-board-controls-title{font-size:13px;margin-bottom:5px}
+.queue-board-action{min-height:43px;margin-top:6px;padding:8px 12px;font-size:13px}
+.queue-board-control-hint{font-size:9px;margin-top:6px}
+.queue-board-bottomline{height:22px;flex-basis:22px;padding:0 clamp(12px,1.8vw,26px)}
+@media(min-width:1100px) and (min-height:650px){
+  .queue-board-current-card,.queue-board-no-current{height:clamp(195px,29vh,235px)}
+  .queue-board-left,.queue-board-right{padding:18px}
+  .queue-board-detail-content{padding:16px 18px}
+}
+@media(min-width:761px) and (max-width:1099px){
+  .queue-board-topbar{height:54px;flex-basis:54px}
+  .queue-board-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;padding:9px}
+  .queue-board-left,.queue-board-right{padding:12px}
+  .queue-board-current-card,.queue-board-no-current{height:clamp(160px,25vh,195px);padding:12px}
+  .queue-board-current-no{font-size:clamp(40px,5vw,60px)}
+  .queue-board-next-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .queue-board-next-card{padding:6px}
+  .queue-board-detail-content{padding:10px}
+  .queue-board-controls{margin-top:7px;padding-top:7px}
+  .queue-board-action{min-height:38px;font-size:12px;margin-top:5px}
+}
+@media(max-height:650px) and (orientation:landscape){
+  .queue-board-topbar{height:48px;flex-basis:48px}
+  .queue-board-layout{padding:7px;gap:7px}
+  .queue-board-left,.queue-board-right{padding:10px}
+  .queue-board-current-card,.queue-board-no-current{height:clamp(145px,27vh,175px);padding:10px}
+  .queue-board-current-no{font-size:clamp(38px,7vh,54px);margin:4px 0 0}
+  .queue-board-next-section{margin-top:7px}
+  .queue-board-next-head{margin-bottom:4px}
+  .queue-board-next-card{padding:4px 6px}
+  .queue-board-detail-content{margin-top:6px;padding:8px}
+  .queue-board-controls{margin-top:6px;padding-top:6px}
+  .queue-board-action{min-height:32px;padding:5px 8px;margin-top:4px}
+  .queue-board-controls-title{font-size:11px}
+  .queue-board-control-hint{font-size:8px;margin-top:3px}
+  .queue-board-bottomline{height:16px;flex-basis:16px}
+}
+/* Portrait phone is rotated into the landscape control layout */
+@media(max-width:760px) and (orientation:portrait){
+  .queue-board-layout{grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr)}
+  .queue-board-current-card,.queue-board-no-current{height:clamp(145px,25vh,185px);min-height:0}
+  .queue-board-next-list{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+  .queue-board-detail-content{flex:1 1 0;min-height:40px;overflow-y:auto}
+  .queue-board-controls{flex:0 0 auto;margin-top:5px;padding-top:5px}
+  .queue-board-action{min-height:32px}
+}
