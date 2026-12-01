@@ -60,6 +60,7 @@
     function field(d){
       const [type,key,label,opts]=d;
       if(type==='hint')return '<p class="settings-field-hint">'+label+'</p>';
+      if(key==='promptpay_ewallet_id')return '<div class="field"><label>'+label+'</label><input data-setting="'+key+'" type="text" inputmode="numeric" autocomplete="off" maxlength="15" pattern="[0-9]{15}" value="'+safe(cfg[key]??'')+'" placeholder="ตัวเลข 15 หลัก"></div>';
       if(type==='check')return '<label class="setting-check"><input data-setting="'+key+'" type="checkbox" '+(String(cfg[key])==='1'?'checked':'')+'><span>'+label+'</span></label>';
       if(type==='textarea')return '<div class="field full"><label>'+label+'</label><textarea data-setting="'+key+'" rows="3">'+safe(cfg[key])+'</textarea></div>';
       if(type==='select')return '<div class="field"><label>'+label+'</label><select data-setting="'+key+'">'+opts.map(o=>'<option value="'+o[0]+'" '+(String(cfg[key])===o[0]?'selected':'')+'>'+o[1]+'</option>').join('')+'</select></div>';
