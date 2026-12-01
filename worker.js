@@ -233,11 +233,18 @@ async function verifySlip(r,env,no){
 
  const finishFailure=async({paymentStatus,fingerprintStatus,reason,result=null,reference=null,amountMatched=null,receiverMatched=null,duplicateChecked=0})=>{
   const stamp=now(),json=JSON.stringify(result||{message:reason}).slice(0,12000);
-  await env.DB.batch([
-   env.DB.prepare("UPDATE payments SET status=?,provider_reference=?,verification_result_json=?,verified_at=?,rejection_reason=?,receiver_matched=?,amount_matched=?,duplicate_checked=? WHERE id=? AND status='VERIFYING'").bind(paymentStatus,reference,json,stamp,reason,receiverMatched,amountMatched,duplicateChecked,b.payment_id),
-   env.DB.prepare("UPDATE bookings SET status='PENDING_PAYMENT',payment_status=?,updated_at=? WHERE id=? AND status='VERIFYING'").bind(paymentStatus,stamp,b.id),
-   env.DB.prepare("UPDATE slip_fingerprints SET provider_reference=?,result_status=?,response_json=?,updated_at=? WHERE slip_hash=?").bind(reference,fingerprintStatus,json,stamp,hash)
+  const applyFailure=async(refValue,statusValue,fingerprintValue,reasonValue,jsonValue)=>env.DB.batch([
+   env.DB.prepare("UPDATE payments SET status=?,provider_reference=?,verification_result_json=?,verified_at=?,rejection_reason=?,receiver_matched=?,amount_matched=?,duplicate_checked=? WHERE id=? AND status='VERIFYING'").bind(statusValue,refValue,jsonValue,stamp,reasonValue,receiverMatched,amountMatched,duplicateChecked,b.payment_id),
+   env.DB.prepare("UPDATE bookings SET status='PENDING_PAYMENT',payment_status=?,updated_at=? WHERE id=? AND status='VERIFYING'").bind(statusValue,stamp,b.id),
+   env.DB.prepare("UPDATE slip_fingerprints SET provider_reference=?,result_status=?,response_json=?,updated_at=? WHERE slip_hash=?").bind(refValue,fingerprintValue,jsonValue,stamp,hash)
   ]);
+  try{await applyFailure(reference,paymentStatus,fingerprintStatus,reason,json);}
+  catch(e){
+   if(!reference||!/UNIQUE constraint failed: slip_fingerprints\.provider_reference/i.test(String(e.message||e)))throw e;
+   paymentStatus="DUPLICATE";fingerprintStatus="DUPLICATE";reason="เลขอ้างอิงธุรกรรมนี้ถูกใช้กับรายการอื่นแล้ว ไม่สามารถใช้สลิปนี้ซ้ำได้";reference=null;
+   const duplicateJson=JSON.stringify({duplicateReference:true,detail:result||null}).slice(0,12000);
+   await applyFailure(null,paymentStatus,fingerprintStatus,reason,duplicateJson);
+  }
   const data=result?.data||{},ref=data.rawSlip?.transRef||data.transRef||reference||null;
   await env.DB.prepare("INSERT OR IGNORE INTO slip_verifications(id,payment_id,provider_reference,is_duplicate,amount_satang,receiver_matched,amount_matched,response_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(id("verify"),b.payment_id,ref,duplicateChecked?1:0,Number.isFinite(Number(data.amountInSlip))?Math.round(Number(data.amountInSlip)*100):null,receiverMatched,amountMatched,json,stamp).run();
   await audit(env,"system","SLIP_AUTO_VERIFICATION_"+paymentStatus,"payment",b.payment_id,{bookingNo:b.booking_no,reason,reference:ref});
@@ -283,7 +290,7 @@ async function verifySlip(r,env,no){
   return finishFailure({paymentStatus:"DUPLICATE",fingerprintStatus:"DUPLICATE",reason:"Thunder ตรวจพบสลิปซ้ำ ธุรกรรมนี้ถูกใช้หรือเคยตรวจสอบแล้ว",result,reference:null,amountMatched:amountOk?1:0,receiverMatched:accountOk?1:0,duplicateChecked:1});
  }
  if(ref){
-  const used=await env.DB.prepare("SELECT payment_id FROM slip_fingerprints WHERE provider_reference=? AND slip_hash<>? UNION SELECT payment_id FROM slip_verifications WHERE provider_reference=? AND payment_id<>? LIMIT 1").bind(ref,hash,ref,b.payment_id).first();
+  const used=await env.DB.prepare("SELECT payment_id FROM slip_fingerprints WHERE provider_reference=? AND slip_hash<>? UNION SELECT payment_id FROM slip_verifications WHERE provider_reference=? AND payment_id<>? UNION SELECT id AS payment_id FROM payments WHERE provider_reference=? AND id<>? LIMIT 1").bind(ref,hash,ref,b.payment_id,ref,b.payment_id).first();
   if(used){
    return finishFailure({paymentStatus:"DUPLICATE",fingerprintStatus:"DUPLICATE",reason:"เลขอ้างอิงธุรกรรมนี้ถูกใช้กับรายการจองอื่นแล้ว ไม่สามารถใช้ซ้ำได้",result,reference:null,amountMatched:amountOk?1:0,receiverMatched:accountOk?1:0,duplicateChecked:1});
   }
