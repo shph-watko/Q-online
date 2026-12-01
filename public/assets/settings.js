@@ -72,8 +72,7 @@
       if(active==='security'){
         body=panel('เปลี่ยนรหัสผ่านผู้ดูแล','กรอกรหัสปัจจุบันและรหัสใหม่ได้โดยตรง ไม่ต้องสร้าง Hash','<form id="change-password-form"><div class="settings-fields"><div class="field"><label>รหัสผ่านปัจจุบัน</label><input name="currentPassword" type="password" required></div><div class="field"><label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)</label><input name="newPassword" type="password" minlength="8" required></div><div class="field"><label>ยืนยันรหัสผ่านใหม่</label><input name="confirmPassword" type="password" minlength="8" required></div></div><div class="settings-actions"><button class="btn btn-primary">เปลี่ยนรหัสผ่าน</button></div></form>')+body+
         panel('อุปกรณ์ที่เข้าสู่ระบบ','ตรวจสอบ Session ที่ยังใช้งานอยู่','<div class="panel-head"><h4>อุปกรณ์ที่ใช้งานอยู่</h4><button class="btn btn-soft" id="refresh-sessions">รีเฟรช</button></div><div id="settings-sessions-list" class="settings-list">กำลังโหลด...</div><button class="btn btn-soft" id="logout-all-devices">ออกจากระบบทุกอุปกรณ์</button>')+
-        panel('ประวัติการเข้าสู่ระบบ','รายการเข้าสู่ระบบสำเร็จและไม่สำเร็จ','<div id="settings-login-history" class="settings-list">กำลังโหลด...</div>')+
-        panel('API Secrets และการเข้าถึงไฟล์','Secret จะไม่แสดงค่าบนหน้าเว็บ','<p>ADMIN_PASSWORD: '+(secret.adminPassword?'ตั้งค่าแล้ว':'ยังไม่ได้ตั้งค่า')+'</p><p>THUNDER_API_KEY: '+(secret.thunderApiKey?'ตั้งค่าแล้ว':'ยังไม่ได้ตั้งค่า')+'</p><p class="helper">ตั้งค่า Secret ที่ Cloudflare → Workers & Pages → q-online → Settings → Variables and Secrets</p>');
+        panel('ประวัติการเข้าสู่ระบบ','รายการเข้าสู่ระบบสำเร็จและไม่สำเร็จ','<div id="settings-login-history" class="settings-list">กำลังโหลด...</div>')
       }
       return body;
     }
