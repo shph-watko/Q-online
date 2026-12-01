@@ -77,7 +77,7 @@
       return body;
     }
     function render(){
-      root.innerHTML='<div class="settings-page"><div class="settings-intro"><div><span class="eyebrow">SYSTEM CONFIGURATION</span><h3>ตั้งค่าระบบ</h3><p>จัดการข้อมูลร้าน รอบคิว การเงิน หน้าตาเว็บไซต์ และความปลอดภัย</p></div><span class="status ok">เชื่อมต่อ Worker</span></div><div class="settings-tabs">'+tabs.map(t=>'<button type="button" class="settings-tab '+(active===t[0]?'active':'')+'" data-tab="'+t[0]+'">'+icon(t[1])+t[2]+'</button>').join('')+'</div><div class="settings-content">'+tabBody()+'</div></div>';
+      root.innerHTML='<div class="settings-page"><div class="settings-intro"><div><h3>ตั้งค่าระบบ</h3><p>จัดการข้อมูลร้าน รอบคิว การเงิน หน้าตาเว็บไซต์ และความปลอดภัย</p></div></div><div class="settings-tabs">'+tabs.map(t=>'<button type="button" class="settings-tab '+(active===t[0]?'active':'')+'" data-tab="'+t[0]+'">'+icon(t[1])+t[2]+'</button>').join('')+'</div><div class="settings-content">'+tabBody()+'</div></div>';
       root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{active=b.dataset.tab;render();});
       const form=root.querySelector('#settings-save-form');
       if(form)form.onsubmit=async e=>{
