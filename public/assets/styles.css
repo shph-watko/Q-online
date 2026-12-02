@@ -429,3 +429,7 @@ body.cards-image-first .card-body{padding-top:14px}
 
 .duration-input-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,.55fr);gap:9px;align-items:center}
 .duration-input-row input,.duration-input-row select{width:100%;min-width:0;box-sizing:border-box}
+
+/* Homepage hero without the decorative booking illustration */
+.hero-grid{grid-template-columns:minmax(0,1fr)!important;gap:0!important}
+.hero-grid>div:first-child{width:100%;max-width:900px}
