@@ -426,3 +426,6 @@ body.cards-image-first .card-body{padding-top:14px}
  .overview-date-controls input{width:100%;min-width:0;box-sizing:border-box}
  .overview-date-controls .btn{padding:8px 11px}
 }
+
+.duration-input-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,.55fr);gap:9px;align-items:center}
+.duration-input-row input,.duration-input-row select{width:100%;min-width:0;box-sizing:border-box}
